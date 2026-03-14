@@ -279,7 +279,7 @@ INSERT INTO subtopics (id, topic_id, name, sort_order, content_path) VALUES
 (7,  4, 'Linear relationships',                  1, 'data/curriculum/nsw/stage4/mathematics/linear_and_non_linear_relationships/linear_relationships/content_points.md'),
 
 -- Topic 5: Pythagoras and trigonometry
-(8,  5, 'Right-angled triangles (Pythagoras'' theorem)', 1, 'data/curriculum/nsw/stage4/mathematics/pythagoras_and_trigonometry/right_angled_triangles_pythagoras_theorem/content_points.md'),
+(8,  5, 'Right-angled triangles (Pythagoras'' theorem)', 1, 'data/curriculum/nsw/stage4/mathematics/pythagoras_and_trigonometry/right_angled_triangles/content_points.md'),
 
 -- Topic 6: Length, area and volume
 (9,  6, 'Length',                                1, 'data/curriculum/nsw/stage4/mathematics/length_area_and_volume/length/content_points.md'),
@@ -317,7 +317,7 @@ INSERT INTO subtopics (id, topic_id, name, sort_order, content_path) VALUES
 (23, 13, 'Linear relationships',                 1, 'data/curriculum/nsw/stage4/mathematics/linear_and_non_linear_relationships/linear_relationships/content_points.md'),
 
 -- Topic 14: Pythagoras and trigonometry
-(24, 14, 'Right-angled triangles (Pythagoras'' theorem)', 1, 'data/curriculum/nsw/stage4/mathematics/pythagoras_and_trigonometry/right_angled_triangles_pythagoras_theorem/content_points.md'),
+(24, 14, 'Right-angled triangles (Pythagoras'' theorem)', 1, 'data/curriculum/nsw/stage4/mathematics/pythagoras_and_trigonometry/right_angled_triangles/content_points.md'),
 
 -- Topic 15: Length, area and volume
 (25, 15, 'Length',                               1, 'data/curriculum/nsw/stage4/mathematics/length_area_and_volume/length/content_points.md'),
@@ -527,15 +527,15 @@ INSERT INTO subtopics (id, topic_id, name, sort_order, content_path) VALUES
 -- ==========================================================
 
 -- Topic 58: Functions
-(122, 58, 'Further work with functions',         1, 'data/curriculum/nsw/year11/mathematics_extension_1/functions/further_work_with_functions/content_points.md'),
-(123, 58, 'Polynomials',                         2, 'data/curriculum/nsw/year11/mathematics_extension_1/functions/polynomials/content_points.md'),
+(122, 58, 'Further work with functions',         1, 'data/curriculum/nsw/year11/mathematics_extension1/functions/further_work_with_functions/content_points.md'),
+(123, 58, 'Polynomials',                         2, 'data/curriculum/nsw/year11/mathematics_extension1/functions/polynomials/content_points.md'),
 
 -- Topic 59: Trigonometric Functions
-(124, 59, 'Further trigonometry',                1, 'data/curriculum/nsw/year11/mathematics_extension_1/trigonometric_functions/further_trigonometry/content_points.md'),
+(124, 59, 'Further trigonometry',                1, 'data/curriculum/nsw/year11/mathematics_extension1/trigonometric_functions/further_trigonometry/content_points.md'),
 
 -- Topic 60: Combinatorics
-(125, 60, 'Permutations and combinations',      1, 'data/curriculum/nsw/year11/mathematics_extension_1/combinatorics/permutations_and_combinations/content_points.md'),
-(126, 60, 'The binomial theorem',                2, 'data/curriculum/nsw/year11/mathematics_extension_1/combinatorics/the_binomial_theorem/content_points.md'),
+(125, 60, 'Permutations and combinations',      1, 'data/curriculum/nsw/year11/mathematics_extension1/combinatorics/permutations_and_combinations/content_points.md'),
+(126, 60, 'The binomial theorem',                2, 'data/curriculum/nsw/year11/mathematics_extension1/combinatorics/the_binomial_theorem/content_points.md'),
 
 -- ==========================================================
 -- YEAR 11 — MATHEMATICS STANDARD (stream=9, topics 61-65)
@@ -585,81 +585,81 @@ INSERT INTO subtopics (id, topic_id, name, sort_order, content_path) VALUES
 -- ==========================================================
 
 -- Topic 71: Proof
-(142, 71, 'Proof by mathematical induction',     1, 'data/curriculum/nsw/year12/mathematics_extension_1/proof/proof_by_mathematical_induction/content_points.md'),
+(142, 71, 'Proof by mathematical induction',     1, 'data/curriculum/nsw/year12/mathematics_extension1/proof/proof_by_mathematical_induction/content_points.md'),
 
 -- Topic 72: Vectors
-(143, 72, 'Introduction to vectors',             1, 'data/curriculum/nsw/year12/mathematics_extension_1/vectors/introduction_to_vectors/content_points.md'),
+(143, 72, 'Introduction to vectors',             1, 'data/curriculum/nsw/year12/mathematics_extension1/vectors/introduction_to_vectors/content_points.md'),
 
 -- Topic 73: Trigonometric Functions
-(144, 73, 'Inverse trigonometric functions',     1, 'data/curriculum/nsw/year12/mathematics_extension_1/trigonometric_functions/inverse_trigonometric_functions/content_points.md'),
+(144, 73, 'Inverse trigonometric functions',     1, 'data/curriculum/nsw/year12/mathematics_extension1/trigonometric_functions/inverse_trigonometric_functions/content_points.md'),
 
 -- Topic 74: Calculus
-(145, 74, 'Further calculus skills',             1, 'data/curriculum/nsw/year12/mathematics_extension_1/calculus/further_calculus_skills/content_points.md'),
-(146, 74, 'Further applications of calculus',    2, 'data/curriculum/nsw/year12/mathematics_extension_1/calculus/further_applications_of_calculus/content_points.md'),
+(145, 74, 'Further calculus skills',             1, 'data/curriculum/nsw/year12/mathematics_extension1/calculus/further_calculus_skills/content_points.md'),
+(146, 74, 'Further applications of calculus',    2, 'data/curriculum/nsw/year12/mathematics_extension1/calculus/further_applications_of_calculus/content_points.md'),
 
 -- Topic 75: Statistical Analysis
-(147, 75, 'The binomial distribution and the sampling distribution of the mean', 1, 'data/curriculum/nsw/year12/mathematics_extension_1/statistical_analysis/the_binomial_distribution_and_the_sampling_distribution_of_the_mean/content_points.md'),
+(147, 75, 'The binomial distribution and the sampling distribution of the mean', 1, 'data/curriculum/nsw/year12/mathematics_extension1/statistical_analysis/the_binomial_distribution_and_the_sampling_distribution_of_the_mean/content_points.md'),
 
 -- ==========================================================
 -- YEAR 12 — MATHEMATICS EXTENSION 2 (stream=12, topics 76-80)
 -- ==========================================================
 
 -- Topic 76: Proof
-(148, 76, 'The nature of proof',                 1, 'data/curriculum/nsw/year12/mathematics_extension_2/proof/the_nature_of_proof/content_points.md'),
+(148, 76, 'The nature of proof',                 1, 'data/curriculum/nsw/year12/mathematics_extension2/proof/the_nature_of_proof/content_points.md'),
 
 -- Topic 77: Vectors
-(149, 77, 'Further work with vectors',           1, 'data/curriculum/nsw/year12/mathematics_extension_2/vectors/further_work_with_vectors/content_points.md'),
+(149, 77, 'Further work with vectors',           1, 'data/curriculum/nsw/year12/mathematics_extension2/vectors/further_work_with_vectors/content_points.md'),
 
 -- Topic 78: Complex Numbers
-(150, 78, 'Introduction to complex numbers',     1, 'data/curriculum/nsw/year12/mathematics_extension_2/complex_numbers/introduction_to_complex_numbers/content_points.md'),
+(150, 78, 'Introduction to complex numbers',     1, 'data/curriculum/nsw/year12/mathematics_extension2/complex_numbers/introduction_to_complex_numbers/content_points.md'),
 
 -- Topic 79: Calculus
-(151, 79, 'Further integration',                 1, 'data/curriculum/nsw/year12/mathematics_extension_2/calculus/further_integration/content_points.md'),
+(151, 79, 'Further integration',                 1, 'data/curriculum/nsw/year12/mathematics_extension2/calculus/further_integration/content_points.md'),
 
 -- Topic 80: Mechanics
-(152, 80, 'Applications of calculus to mechanics',1, 'data/curriculum/nsw/year12/mathematics_extension_2/mechanics/applications_of_calculus_to_mechanics/content_points.md'),
+(152, 80, 'Applications of calculus to mechanics',1, 'data/curriculum/nsw/year12/mathematics_extension2/mechanics/applications_of_calculus_to_mechanics/content_points.md'),
 
 -- ==========================================================
 -- YEAR 12 — MATHEMATICS STANDARD 1 (stream=13, topics 81-84)
 -- ==========================================================
 
 -- Topic 81: Algebra
-(153, 81, 'Algebraic relationships',             1, 'data/curriculum/nsw/year12/mathematics_standard_1/algebra/algebraic_relationships/content_points.md'),
+(153, 81, 'Algebraic relationships',             1, 'data/curriculum/nsw/year12/mathematics_standard1/algebra/algebraic_relationships/content_points.md'),
 
 -- Topic 82: Financial Mathematics
-(154, 82, 'Investment',                          1, 'data/curriculum/nsw/year12/mathematics_standard_1/financial_mathematics/investment/content_points.md'),
-(155, 82, 'Depreciation and loans',              2, 'data/curriculum/nsw/year12/mathematics_standard_1/financial_mathematics/depreciation_and_loans/content_points.md'),
+(154, 82, 'Investment',                          1, 'data/curriculum/nsw/year12/mathematics_standard1/financial_mathematics/investment/content_points.md'),
+(155, 82, 'Depreciation and loans',              2, 'data/curriculum/nsw/year12/mathematics_standard1/financial_mathematics/depreciation_and_loans/content_points.md'),
 
 -- Topic 83: Measurement
-(156, 83, 'Right-angled triangles',              1, 'data/curriculum/nsw/year12/mathematics_standard_1/measurement/right_angled_triangles/content_points.md'),
-(157, 83, 'Ratios and rates',                    2, 'data/curriculum/nsw/year12/mathematics_standard_1/measurement/ratios_and_rates/content_points.md'),
+(156, 83, 'Right-angled triangles',              1, 'data/curriculum/nsw/year12/mathematics_standard1/measurement/right_angled_triangles/content_points.md'),
+(157, 83, 'Ratios and rates',                    2, 'data/curriculum/nsw/year12/mathematics_standard1/measurement/ratios_and_rates/content_points.md'),
 
 -- Topic 84: Statistics
-(158, 84, 'Bivariate data analysis',             1, 'data/curriculum/nsw/year12/mathematics_standard_1/statistics/bivariate_data_analysis/content_points.md'),
-(159, 84, 'Relative frequency and probability',  2, 'data/curriculum/nsw/year12/mathematics_standard_1/statistics/relative_frequency_and_probability/content_points.md'),
+(158, 84, 'Bivariate data analysis',             1, 'data/curriculum/nsw/year12/mathematics_standard1/statistics/bivariate_data_analysis/content_points.md'),
+(159, 84, 'Relative frequency and probability',  2, 'data/curriculum/nsw/year12/mathematics_standard1/statistics/relative_frequency_and_probability/content_points.md'),
 
 -- ==========================================================
 -- YEAR 12 — MATHEMATICS STANDARD 2 (stream=14, topics 85-89)
 -- ==========================================================
 
 -- Topic 85: Algebra
-(160, 85, 'Algebraic relationships',             1, 'data/curriculum/nsw/year12/mathematics_standard_2/algebra/algebraic_relationships/content_points.md'),
+(160, 85, 'Algebraic relationships',             1, 'data/curriculum/nsw/year12/mathematics_standard2/algebra/algebraic_relationships/content_points.md'),
 
 -- Topic 86: Financial Mathematics
-(161, 86, 'Investment and loans',                1, 'data/curriculum/nsw/year12/mathematics_standard_2/financial_mathematics/investment_and_loans/content_points.md'),
-(162, 86, 'Annuities',                           2, 'data/curriculum/nsw/year12/mathematics_standard_2/financial_mathematics/annuities/content_points.md'),
+(161, 86, 'Investment and loans',                1, 'data/curriculum/nsw/year12/mathematics_standard2/financial_mathematics/investment_and_loans/content_points.md'),
+(162, 86, 'Annuities',                           2, 'data/curriculum/nsw/year12/mathematics_standard2/financial_mathematics/annuities/content_points.md'),
 
 -- Topic 87: Measurement
-(163, 87, 'Trigonometry',                        1, 'data/curriculum/nsw/year12/mathematics_standard_2/measurement/trigonometry/content_points.md'),
-(164, 87, 'Ratios and rates',                    2, 'data/curriculum/nsw/year12/mathematics_standard_2/measurement/ratios_and_rates/content_points.md'),
+(163, 87, 'Trigonometry',                        1, 'data/curriculum/nsw/year12/mathematics_standard2/measurement/trigonometry/content_points.md'),
+(164, 87, 'Ratios and rates',                    2, 'data/curriculum/nsw/year12/mathematics_standard2/measurement/ratios_and_rates/content_points.md'),
 
 -- Topic 88: Networks
-(165, 88, 'Network flow',                        1, 'data/curriculum/nsw/year12/mathematics_standard_2/networks/network_flow/content_points.md'),
-(166, 88, 'Critical path analysis',              2, 'data/curriculum/nsw/year12/mathematics_standard_2/networks/critical_path_analysis/content_points.md'),
+(165, 88, 'Network flow',                        1, 'data/curriculum/nsw/year12/mathematics_standard2/networks/network_flow/content_points.md'),
+(166, 88, 'Critical path analysis',              2, 'data/curriculum/nsw/year12/mathematics_standard2/networks/critical_path_analysis/content_points.md'),
 
 -- Topic 89: Statistics
-(167, 89, 'Bivariate data analysis',             1, 'data/curriculum/nsw/year12/mathematics_standard_2/statistics/bivariate_data_analysis/content_points.md'),
-(168, 89, 'Relative frequency and probability',  2, 'data/curriculum/nsw/year12/mathematics_standard_2/statistics/relative_frequency_and_probability/content_points.md'),
-(169, 89, 'The normal distribution',             3, 'data/curriculum/nsw/year12/mathematics_standard_2/statistics/the_normal_distribution/content_points.md');
+(167, 89, 'Bivariate data analysis',             1, 'data/curriculum/nsw/year12/mathematics_standard2/statistics/bivariate_data_analysis/content_points.md'),
+(168, 89, 'Relative frequency and probability',  2, 'data/curriculum/nsw/year12/mathematics_standard2/statistics/relative_frequency_and_probability/content_points.md'),
+(169, 89, 'The normal distribution',             3, 'data/curriculum/nsw/year12/mathematics_standard2/statistics/the_normal_distribution/content_points.md');
 
 -- content_points table left empty — to be populated by sync script
