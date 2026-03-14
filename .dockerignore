@@ -1,0 +1,20 @@
+# Ignore all node_modules directories
+node_modules
+
+# Ignore npm debug logs
+npm-debug.log
+
+# Ignore build output directory (because it is generated inside Docker)
+dist
+
+# Ignore Docker-related files
+Dockerfile
+.dockerignore
+
+# Ignore Git directory
+.git
+
+# Ignore local MySQL data volume and socket files
+docker/mysql-data/
+docker/mysql-data/**
+*.sock

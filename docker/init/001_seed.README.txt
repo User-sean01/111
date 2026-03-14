@@ -1,0 +1,4 @@
+Put your initial SQL dump here as 001_seed.sql
+This will be executed once when ./docker/mysql-data is empty.
+
+

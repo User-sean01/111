@@ -1,0 +1,7 @@
+{
+  "name": "Adaptive AI Maths Tutor",
+  "description": "An AI-powered tutor that assists students aged 9-12 in practicing and understanding mathematics, offering personalized guidance, adaptive learning, and progress tracking in an engaging interface.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}

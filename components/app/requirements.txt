@@ -1,0 +1,27 @@
+fastapi==0.115.5
+uvicorn==0.30.6
+SQLAlchemy==2.0.35
+aiosqlite==0.20.0
+pydantic==2.7.4
+pydantic-core==2.18.4
+pydantic-settings>=2.3,<3
+python-dotenv==1.0.1
+email-validator==2.1.0.post1
+pymysql==1.1.1
+cryptography>=42.0.5
+
+# optional but useful
+python-multipart==0.0.9
+requests==2.32.3
+Flask
+Flask-Cors
+google-generativeai
+Pillow
+
+# langgraph & langchain eco (optional for chat workflow)
+langgraph==0.2.45
+langchain==0.3.7
+langchain-core==0.3.15
+langchain-openai>=0.2,<0.3
+openai==1.54.4
+
