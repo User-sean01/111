@@ -1,4 +1,4 @@
-export type View = 'chat' | 'practice' | 'history' | 'dashboard';
+export type View = 'chat' | 'practice' | 'history' | 'dashboard' | 'syllabus';
 
 export interface User {
   name: string;

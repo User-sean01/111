@@ -8,6 +8,7 @@ import PracticeView from './components/PracticeView';
 import LoginView from './components/LoginView';
 import RegisterView from './components/RegisterView';
 import ProfileDialog from './components/ProfileDialog';
+import SyllabusSettingsView from './components/SyllabusSettingsView';
 import { SparklesIcon, RefreshIcon } from './components/Icons';
 
 // define UserProfile interface
@@ -247,7 +248,7 @@ const App: React.FC = () => {
       <SideNav 
         currentView={currentView}
         setCurrentView={(v) => {
-          if (!isLoggedIn && (v === 'history' || v === 'dashboard')) {
+          if (!isLoggedIn && (v === 'history' || v === 'dashboard' || v === 'syllabus')) {
             setShowLoginModal(true);
             return;
           }
@@ -301,6 +302,9 @@ const App: React.FC = () => {
           </div>
           <div className={(currentView === 'dashboard' ? '' : 'hidden') + ' h-full'}>
             <DashboardView />
+          </div>
+          <div className={(currentView === 'syllabus' ? '' : 'hidden') + ' h-full'}>
+            <SyllabusSettingsView />
           </div>
         </div>
       </main>

@@ -92,6 +92,13 @@ const SideNav: React.FC<SideNavProps> = ({
                 currentView={currentView}
                 onClick={setCurrentView}
               />
+              <NavItem
+                view="syllabus"
+                label="Syllabus Settings"
+                icon={<BookOpenIcon />}
+                currentView={currentView}
+                onClick={setCurrentView}
+              />
             </>
           ) : (
             <>
@@ -121,6 +128,15 @@ const SideNav: React.FC<SideNavProps> = ({
                 >
                   {React.cloneElement(<ChartBarIcon />, { className: 'w-6 h-6 mr-4' })}
                   <span className="font-medium">Dashboard</span>
+                </button>
+              </li>
+              <li>
+                <button
+                  onClick={() => onRequireLogin?.()}
+                  className="flex items-center w-full px-4 py-4 text-left rounded-lg text-gray-400 cursor-pointer hover:text-blue-600 hover:bg-blue-50 transition-colors"
+                >
+                  {React.cloneElement(<BookOpenIcon />, { className: 'w-6 h-6 mr-4' })}
+                  <span className="font-medium">Syllabus Settings</span>
                 </button>
               </li>
             </>
