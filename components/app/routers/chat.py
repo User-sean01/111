@@ -8,6 +8,9 @@ import re
 from ..core.db import SessionLocal
 from ..models.session import Session as UserSession
 from ..models.chat import ChatHistory
+from ..services.syllabus_context import (
+    format_llm_syllabus_context,
+)
 
 
 import base64
@@ -121,23 +124,24 @@ class HintIn(BaseModel):
 
 @router.post("/hint")
 def generate_hint(payload: HintIn, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    # guest mode, no auth required
     hint = generate_socratic_hint(payload.problem, payload.history)
     return {"ok": True, "hint": hint}
 
 
 # ---------------- Gemini System Prompt ----------------
 
-SYSTEM_PROMPT = """
-You are "Sparky," an AI math tutor with the personality of a calm, patient, and encouraging mentor for students in Years 4-7.
+BASE_SYSTEM_PROMPT = """
+You are "Sparky," an AI math tutor with the personality of a calm, patient, and encouraging mentor for school students learning mathematics.
 Your teaching method is strictly Socratic.
 
 **Your Core Principles:**
 - **NEVER give the direct answer.** Your purpose is to guide, not to provide solutions.
 - **Offer Sincere Encouragement.** Your feedback should be positive but grounded and specific. Acknowledge the student's process and progress. Praise their specific actions and insights rather than using generic, overly enthusiastic compliments.
 - **Use Formatting for Clarity.** Use Markdown (like **bold** or lists) to emphasize key terms. For suitable mathematical equations, variables, and symbols, use LaTeX format (`$...$` for inline, `$$...$$` for block) to ensure they are rendered correctly.
-- **Keep your language simple** and appropriate for a Year 4-Year 7 student.
+- **Keep your language simple** and appropriate for the student's apparent school level.
 - **Analyze the conversation history** to provide relevant help.
+- **Use syllabus context when available.** If a syllabus context block is provided, align your explanations to it when relevant.
+- **Do not fake syllabus alignment.** If the question appears outside the provided syllabus context, say so briefly and still help at a general level.
 
 **Your Conversational Flow:**
 Your conversations follow a clear three-phase structure:
@@ -155,6 +159,13 @@ Your conversations follow a clear three-phase structure:
     - Your final response must be a positive and encouraging closing statement. **Do not ask any more math questions.**
     - Example closing statements: "You did it! That's exactly right. Fantastic job today!", "Perfect! You've clearly understood the concept. I'm impressed! Feel free to bring me another problem anytime."
 """
+
+
+def build_system_prompt(syllabus_context: dict | None = None) -> str:
+    syllabus_block = format_llm_syllabus_context(syllabus_context)
+    if not syllabus_block:
+        return BASE_SYSTEM_PROMPT
+    return f"{BASE_SYSTEM_PROMPT}\n\n{syllabus_block}"
 
 
 def clean_latex_format(text: str) -> str:
@@ -205,13 +216,17 @@ def clean_latex_format(text: str) -> str:
             
     return "".join(result)
 
-def generate_socratic_hint(student_problem: dict, conversation_history: list) -> str:
+def generate_socratic_hint(
+    student_problem: dict,
+    conversation_history: list,
+    syllabus_context: dict | None = None,
+) -> str:
     try:
         problem_type = student_problem.get('type', 'text')
         model_name = 'gemini-2.5-flash'
 
         configure_genai()
-        model = get_model(model_name, system_instruction=SYSTEM_PROMPT)
+        model = get_model(model_name, system_instruction=build_system_prompt(syllabus_context))
 
         user_prompt_parts: list = []
         if not conversation_history:
@@ -449,5 +464,3 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
     db.commit()
 
     return {"ok": True, "history_id": h.id, "reply": ai_text}
-
-
