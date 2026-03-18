@@ -1,0 +1,652 @@
+from __future__ import annotations
+
+from fastapi import HTTPException
+from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy.orm import Session
+
+from .syllabus_legacy_adapter import (
+    _build_legacy_stream_tree,
+    _decode_legacy_stream_id,
+    _is_legacy_curriculum_id,
+    _legacy_curricula_available,
+    _legacy_meta_for_curriculum_id,
+    _legacy_settings_from_ids,
+    _legacy_stream_id,
+    _legacy_year_levels,
+)
+
+HIERARCHY_TABLES = (
+    "curricula",
+    "year_levels",
+    "streams",
+    "topics",
+    "subtopics",
+    "content_points",
+)
+
+LLM_MAX_TOPICS = 8
+LLM_MAX_SUBTOPICS_PER_TOPIC = 4
+LLM_MAX_CONTENT_POINTS_PER_SUBTOPIC = 3
+
+
+def table_exists(db: Session, table_name: str) -> bool:
+    try:
+        return bool(sa_inspect(db.get_bind()).has_table(table_name))
+    except Exception:
+        return False
+
+
+def hierarchy_ready(db: Session) -> bool:
+    return all(table_exists(db, table_name) for table_name in HIERARCHY_TABLES)
+
+
+def display_label(year_name: str | None, stream_name: str | None) -> str:
+    year = (year_name or "").strip()
+    stream = (stream_name or "").strip()
+    if year and stream:
+        return f"{year} — {stream}"
+    return year or stream or "Syllabus"
+
+
+def ensure_user_settings_table(db: Session) -> None:
+    dialect = (db.get_bind().dialect.name or "").lower()
+    if dialect.startswith("sqlite"):
+        sql = """
+        CREATE TABLE IF NOT EXISTS user_syllabus_settings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL UNIQUE,
+            curriculum_id INTEGER NOT NULL,
+            year_level_id INTEGER NOT NULL,
+            stream_id INTEGER NOT NULL,
+            subject_code TEXT NULL,
+            syllabus_version TEXT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    else:
+        sql = """
+        CREATE TABLE IF NOT EXISTS user_syllabus_settings (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id BIGINT NOT NULL UNIQUE,
+            curriculum_id INT NOT NULL,
+            year_level_id INT NOT NULL,
+            stream_id INT NOT NULL,
+            subject_code VARCHAR(32) NULL,
+            syllabus_version VARCHAR(64) NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        )
+        """
+    db.execute(text(sql))
+    db.commit()
+
+
+def first_stream_for_year(db: Session, year_level_id: int) -> dict | None:
+    row = db.execute(
+        text(
+            """
+            SELECT id, name
+            FROM streams
+            WHERE year_level_id = :year_level_id
+            ORDER BY sort_order, id
+            LIMIT 1
+            """
+        ),
+        {"year_level_id": year_level_id},
+    ).mappings().first()
+    return dict(row) if row else None
+
+
+def upsert_user_settings(
+    db: Session,
+    user_id: int,
+    curriculum_id: int,
+    year_level_id: int,
+    stream_id: int,
+    subject_code: str | None,
+    syllabus_version: str | None,
+) -> None:
+    ensure_user_settings_table(db)
+    existing = db.execute(
+        text("SELECT id FROM user_syllabus_settings WHERE user_id = :user_id LIMIT 1"),
+        {"user_id": user_id},
+    ).mappings().first()
+
+    if existing:
+        db.execute(
+            text(
+                """
+                UPDATE user_syllabus_settings
+                SET curriculum_id = :curriculum_id,
+                    year_level_id = :year_level_id,
+                    stream_id = :stream_id,
+                    subject_code = :subject_code,
+                    syllabus_version = :syllabus_version,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE user_id = :user_id
+                """
+            ),
+            {
+                "curriculum_id": curriculum_id,
+                "year_level_id": year_level_id,
+                "stream_id": stream_id,
+                "subject_code": subject_code,
+                "syllabus_version": syllabus_version,
+                "user_id": user_id,
+            },
+        )
+    else:
+        db.execute(
+            text(
+                """
+                INSERT INTO user_syllabus_settings
+                    (user_id, curriculum_id, year_level_id, stream_id, subject_code, syllabus_version)
+                VALUES
+                    (:user_id, :curriculum_id, :year_level_id, :stream_id, :subject_code, :syllabus_version)
+                """
+            ),
+            {
+                "user_id": user_id,
+                "curriculum_id": curriculum_id,
+                "year_level_id": year_level_id,
+                "stream_id": stream_id,
+                "subject_code": subject_code,
+                "syllabus_version": syllabus_version,
+            },
+        )
+    db.commit()
+
+
+def load_saved_settings(db: Session, user_id: int) -> dict | None:
+    ensure_user_settings_table(db)
+    raw = db.execute(
+        text(
+            """
+            SELECT curriculum_id, year_level_id, stream_id, subject_code, syllabus_version
+            FROM user_syllabus_settings
+            WHERE user_id = :user_id
+            LIMIT 1
+            """
+        ),
+        {"user_id": user_id},
+    ).mappings().first()
+    if not raw:
+        return None
+
+    curriculum_id = int(raw["curriculum_id"])
+    year_level_id = int(raw["year_level_id"])
+    stream_id = int(raw["stream_id"])
+
+    if _is_legacy_curriculum_id(curriculum_id):
+        return _legacy_settings_from_ids(
+            curriculum_id=curriculum_id,
+            year_level_id=year_level_id,
+            subject_code=raw["subject_code"],
+            syllabus_version=raw["syllabus_version"],
+            source="saved",
+        )
+
+    if not hierarchy_ready(db):
+        return {
+            "curriculum_id": curriculum_id,
+            "curriculum_code": None,
+            "curriculum_name": None,
+            "year_level_id": year_level_id,
+            "year_level_name": None,
+            "stream_id": stream_id,
+            "stream_name": None,
+            "subject_code": raw["subject_code"],
+            "syllabus_version": raw["syllabus_version"],
+            "display_label": "Syllabus",
+            "source": "saved",
+            "selection_kind": "hierarchy",
+        }
+
+    row = db.execute(
+        text(
+            """
+            SELECT s.curriculum_id, s.year_level_id, s.stream_id,
+                   s.subject_code, s.syllabus_version,
+                   c.code AS curriculum_code, c.name AS curriculum_name,
+                   y.name AS year_level_name,
+                   st.name AS stream_name
+            FROM user_syllabus_settings s
+            LEFT JOIN curricula c ON c.id = s.curriculum_id
+            LEFT JOIN year_levels y ON y.id = s.year_level_id
+            LEFT JOIN streams st ON st.id = s.stream_id
+            WHERE s.user_id = :user_id
+            LIMIT 1
+            """
+        ),
+        {"user_id": user_id},
+    ).mappings().first()
+    if not row:
+        return None
+
+    year_name = row["year_level_name"]
+    stream_name = row["stream_name"]
+    return {
+        "curriculum_id": int(row["curriculum_id"]),
+        "curriculum_code": row["curriculum_code"],
+        "curriculum_name": row["curriculum_name"],
+        "year_level_id": int(row["year_level_id"]),
+        "year_level_name": year_name,
+        "stream_id": int(row["stream_id"]),
+        "stream_name": stream_name,
+        "subject_code": row["subject_code"],
+        "syllabus_version": row["syllabus_version"],
+        "display_label": display_label(year_name, stream_name),
+        "source": "saved",
+        "selection_kind": "hierarchy",
+    }
+
+
+def pick_default_hierarchy_ids(db: Session) -> tuple[int, int, int] | None:
+    if not hierarchy_ready(db):
+        return None
+
+    preferred = db.execute(
+        text(
+            """
+            SELECT c.id AS curriculum_id, y.id AS year_level_id, st.id AS stream_id
+            FROM curricula c
+            JOIN year_levels y ON y.curriculum_id = c.id
+            JOIN streams st ON st.year_level_id = y.id
+            WHERE y.name = 'Year 7'
+              AND (c.code = 'NSW' OR c.name LIKE '%NSW%')
+            ORDER BY st.sort_order, st.id
+            LIMIT 1
+            """
+        )
+    ).mappings().first()
+    if preferred:
+        return (
+            int(preferred["curriculum_id"]),
+            int(preferred["year_level_id"]),
+            int(preferred["stream_id"]),
+        )
+
+    fallback = db.execute(
+        text(
+            """
+            SELECT c.id AS curriculum_id, y.id AS year_level_id, st.id AS stream_id
+            FROM curricula c
+            JOIN year_levels y ON y.curriculum_id = c.id
+            JOIN streams st ON st.year_level_id = y.id
+            ORDER BY y.sort_order, y.id, st.sort_order, st.id
+            LIMIT 1
+            """
+        )
+    ).mappings().first()
+    if fallback:
+        return (
+            int(fallback["curriculum_id"]),
+            int(fallback["year_level_id"]),
+            int(fallback["stream_id"]),
+        )
+    return None
+
+
+def ensure_default_settings(db: Session, user_id: int) -> dict:
+    existing = load_saved_settings(db, user_id)
+    if existing:
+        return existing
+
+    default_ids = pick_default_hierarchy_ids(db)
+    if not default_ids:
+        raise HTTPException(status_code=400, detail="default syllabus not configured")
+
+    curriculum_id, year_level_id, stream_id = default_ids
+    upsert_user_settings(
+        db=db,
+        user_id=user_id,
+        curriculum_id=curriculum_id,
+        year_level_id=year_level_id,
+        stream_id=stream_id,
+        subject_code="MATH",
+        syllabus_version=None,
+    )
+
+    saved = load_saved_settings(db, user_id)
+    if not saved:
+        raise HTTPException(status_code=500, detail="failed to initialize syllabus settings")
+    saved["source"] = "auto_default"
+    return saved
+
+
+def get_syllabus_settings(db: Session, user_id: int) -> dict:
+    saved = load_saved_settings(db, user_id)
+    if saved:
+        return {"ok": True, "has_saved": True, "settings": saved}
+    defaulted = ensure_default_settings(db, user_id)
+    return {"ok": True, "has_saved": True, "settings": defaulted}
+
+
+def save_syllabus_settings(
+    db: Session,
+    user_id: int,
+    curriculum_id: int,
+    year_level_id: int,
+    stream_id: int | None = None,
+    subject_code: str | None = None,
+    syllabus_version: str | None = None,
+) -> dict:
+    ensure_user_settings_table(db)
+
+    if _is_legacy_curriculum_id(curriculum_id):
+        meta = _legacy_meta_for_curriculum_id(curriculum_id)
+        if not meta:
+            raise HTTPException(status_code=400, detail="invalid legacy curriculum")
+
+        allowed_years = _legacy_year_levels(db, meta["code"])
+        if int(year_level_id) not in allowed_years:
+            raise HTTPException(status_code=400, detail="invalid year_level for selected legacy curriculum")
+
+        upsert_user_settings(
+            db=db,
+            user_id=user_id,
+            curriculum_id=curriculum_id,
+            year_level_id=int(year_level_id),
+            stream_id=_legacy_stream_id(curriculum_id, int(year_level_id)),
+            subject_code=subject_code,
+            syllabus_version=syllabus_version,
+        )
+        saved = load_saved_settings(db, user_id)
+        return {"ok": True, "has_saved": True, "settings": saved}
+
+    if not hierarchy_ready(db):
+        raise HTTPException(status_code=400, detail="curriculum hierarchy tables not available")
+
+    year_row = db.execute(
+        text(
+            """
+            SELECT y.id, y.curriculum_id
+            FROM year_levels y
+            WHERE y.id = :year_level_id
+            LIMIT 1
+            """
+        ),
+        {"year_level_id": year_level_id},
+    ).mappings().first()
+    if not year_row:
+        raise HTTPException(status_code=400, detail="invalid year_level_id")
+    if int(year_row["curriculum_id"]) != int(curriculum_id):
+        raise HTTPException(status_code=400, detail="year_level does not belong to curriculum")
+
+    selected_stream_id = stream_id
+    if selected_stream_id is None:
+        first = first_stream_for_year(db, int(year_level_id))
+        if not first:
+            raise HTTPException(status_code=400, detail="no stream available for selected year level")
+        selected_stream_id = int(first["id"])
+
+    stream_row = db.execute(
+        text(
+            """
+            SELECT id
+            FROM streams
+            WHERE id = :stream_id AND year_level_id = :year_level_id
+            LIMIT 1
+            """
+        ),
+        {"stream_id": selected_stream_id, "year_level_id": year_level_id},
+    ).mappings().first()
+    if not stream_row:
+        raise HTTPException(status_code=400, detail="stream does not belong to year_level")
+
+    upsert_user_settings(
+        db=db,
+        user_id=user_id,
+        curriculum_id=curriculum_id,
+        year_level_id=year_level_id,
+        stream_id=int(selected_stream_id),
+        subject_code=subject_code,
+        syllabus_version=syllabus_version,
+    )
+
+    saved = load_saved_settings(db, user_id)
+    return {"ok": True, "has_saved": True, "settings": saved}
+
+
+def get_syllabus_options(
+    db: Session,
+    curriculum_id: int | None = None,
+    year_level_id: int | None = None,
+) -> dict:
+    curricula: list[dict] = []
+    if hierarchy_ready(db):
+        rows = db.execute(text("SELECT id, code, name FROM curricula ORDER BY id")).mappings().all()
+        curricula.extend([dict(row) for row in rows])
+    curricula.extend(_legacy_curricula_available(db))
+
+    year_levels: list[dict] = []
+    if curriculum_id is not None:
+        if _is_legacy_curriculum_id(curriculum_id):
+            meta = _legacy_meta_for_curriculum_id(curriculum_id)
+            if meta:
+                years = _legacy_year_levels(db, meta["code"])
+                year_levels = [{"id": year, "name": f"Year {year}", "sort_order": year} for year in years]
+        elif hierarchy_ready(db):
+            year_levels = [
+                dict(row)
+                for row in db.execute(
+                    text(
+                        """
+                        SELECT id, name, sort_order
+                        FROM year_levels
+                        WHERE curriculum_id = :curriculum_id
+                        ORDER BY sort_order, id
+                        """
+                    ),
+                    {"curriculum_id": curriculum_id},
+                ).mappings().all()
+            ]
+
+    streams: list[dict] = []
+    if year_level_id is not None:
+        if curriculum_id is not None and _is_legacy_curriculum_id(curriculum_id):
+            streams = [{"id": _legacy_stream_id(curriculum_id, int(year_level_id)), "name": "General", "sort_order": 1}]
+        elif hierarchy_ready(db):
+            streams = [
+                dict(row)
+                for row in db.execute(
+                    text(
+                        """
+                        SELECT id, name, sort_order
+                        FROM streams
+                        WHERE year_level_id = :year_level_id
+                        ORDER BY sort_order, id
+                        """
+                    ),
+                    {"year_level_id": year_level_id},
+                ).mappings().all()
+            ]
+
+    return {"ok": True, "curricula": curricula, "year_levels": year_levels, "streams": streams}
+
+
+def build_stream_tree(
+    db: Session,
+    user_id: int,
+    stream_id: int | None = None,
+) -> dict:
+    if stream_id is not None:
+        decoded = _decode_legacy_stream_id(int(stream_id))
+        if decoded:
+            curriculum_id, year_level_id = decoded
+            meta = _legacy_meta_for_curriculum_id(curriculum_id)
+            if not meta:
+                raise HTTPException(status_code=404, detail="legacy stream not found")
+            context = {
+                "selection_kind": "legacy",
+                "curriculum_code": meta["code"],
+                "curriculum_name": meta["name"],
+                "year_level_id": year_level_id,
+                "year_level_name": f"Year {year_level_id}",
+                "stream_name": "General",
+                "display_label": display_label(f"Year {year_level_id}", "General"),
+            }
+            return _build_legacy_stream_tree(db, meta["code"], year_level_id, context, user_id)
+
+    selected = load_saved_settings(db, user_id)
+    if not selected:
+        selected = ensure_default_settings(db, user_id)
+
+    if selected.get("selection_kind") == "legacy":
+        curriculum_code = selected.get("curriculum_code")
+        year_level_id = int(selected.get("year_level_id"))
+        return _build_legacy_stream_tree(db, str(curriculum_code), year_level_id, selected, user_id)
+
+    if not hierarchy_ready(db):
+        return {"ok": True, "context": None, "topics": []}
+
+    chosen_stream_id = int(stream_id) if stream_id is not None else int(selected["stream_id"])
+    context = db.execute(
+        text(
+            """
+            SELECT st.id AS stream_id, st.name AS stream_name,
+                   y.id AS year_level_id, y.name AS year_level_name,
+                   c.id AS curriculum_id, c.code AS curriculum_code, c.name AS curriculum_name
+            FROM streams st
+            JOIN year_levels y ON y.id = st.year_level_id
+            JOIN curricula c ON c.id = y.curriculum_id
+            WHERE st.id = :stream_id
+            LIMIT 1
+            """
+        ),
+        {"stream_id": chosen_stream_id},
+    ).mappings().first()
+    if not context:
+        raise HTTPException(status_code=404, detail="stream not found")
+
+    topics_rows = db.execute(
+        text(
+            """
+            SELECT id, name
+            FROM topics
+            WHERE stream_id = :stream_id
+            ORDER BY sort_order, id
+            """
+        ),
+        {"stream_id": chosen_stream_id},
+    ).mappings().all()
+
+    has_content_points = table_exists(db, "content_points")
+    topics: list[dict] = []
+    for topic_row in topics_rows:
+        sub_rows = db.execute(
+            text(
+                """
+                SELECT id, name
+                FROM subtopics
+                WHERE topic_id = :topic_id
+                ORDER BY sort_order, id
+                """
+            ),
+            {"topic_id": topic_row["id"]},
+        ).mappings().all()
+
+        subtopics: list[dict] = []
+        subtopic_mastery_values: list[float] = []
+        for subtopic_row in sub_rows:
+            points: list[dict] = []
+            if has_content_points:
+                cp_rows = db.execute(
+                    text(
+                        """
+                        SELECT label
+                        FROM content_points
+                        WHERE subtopic_id = :subtopic_id
+                        ORDER BY sort_order, id
+                        """
+                    ),
+                    {"subtopic_id": subtopic_row["id"]},
+                ).mappings().all()
+                points = [
+                    {"label": str(row["label"]).strip(), "mastery": 0.0}
+                    for row in cp_rows
+                    if str(row["label"]).strip()
+                ]
+            if not points:
+                points = [{"label": "N/A", "mastery": 0.0}]
+
+            subtopic_mastery = (
+                sum(float(point.get("mastery", 0.0)) for point in points) / len(points)
+                if points
+                else 0.0
+            )
+            subtopic_mastery_values.append(subtopic_mastery)
+            subtopics.append(
+                {
+                    "id": int(subtopic_row["id"]),
+                    "name": subtopic_row["name"],
+                    "mastery": subtopic_mastery,
+                    "content_points": points,
+                }
+            )
+
+        topic_mastery = (
+            sum(subtopic_mastery_values) / len(subtopic_mastery_values)
+            if subtopic_mastery_values
+            else 0.0
+        )
+        topics.append(
+            {
+                "id": int(topic_row["id"]),
+                "name": topic_row["name"],
+                "mastery": topic_mastery,
+                "subtopics": subtopics,
+            }
+        )
+
+    context_payload = dict(context)
+    context_payload["selection_kind"] = "hierarchy"
+    context_payload["display_label"] = display_label(
+        context_payload.get("year_level_name"),
+        context_payload.get("stream_name"),
+    )
+    return {"ok": True, "context": context_payload, "topics": topics}
+
+
+def get_user_syllabus_context(db: Session, user_id: int) -> dict:
+    settings_response = get_syllabus_settings(db, user_id)
+    settings = settings_response.get("settings")
+    stream_id = int(settings["stream_id"]) if settings and settings.get("stream_id") is not None else None
+    tree = build_stream_tree(db, user_id, stream_id=stream_id)
+    return {
+        "settings": settings,
+        "context": tree.get("context"),
+        "topics": tree.get("topics", []),
+    }
+
+
+def format_llm_syllabus_context(context: dict | None) -> str:
+    if not context:
+        return ""
+
+    metadata = context.get("context") or context.get("settings") or {}
+    topics = list(context.get("topics") or [])
+    if not metadata and not topics:
+        return ""
+
+    lines = [
+        "Student syllabus context:",
+        f"- Curriculum: {metadata.get('curriculum_name') or metadata.get('curriculum_code') or 'Unknown'}",
+        f"- Year level: {metadata.get('year_level_name') or metadata.get('year_level_id') or 'Unknown'}",
+        f"- Stream: {metadata.get('stream_name') or metadata.get('display_label') or 'Unknown'}",
+        "- Use this as grounding only when relevant to the student's question.",
+        "- If the question seems outside this syllabus context, say so briefly and still help at a general level.",
+        "- Never invent syllabus coverage or claim a topic is in the stream unless it appears below.",
+    ]
+
+    if topics:
+        lines.append("Selected stream hierarchy:")
+        for topic in topics[:LLM_MAX_TOPICS]:
+            lines.append(f"- Topic: {topic.get('name') or 'Unknown'}")
+            for subtopic in list(topic.get("subtopics") or [])[:LLM_MAX_SUBTOPICS_PER_TOPIC]:
+                lines.append(f"  - Subtopic: {subtopic.get('name') or 'Unknown'}")
+                for point in list(subtopic.get("content_points") or [])[:LLM_MAX_CONTENT_POINTS_PER_SUBTOPIC]:
+                    label = (point.get("label") if isinstance(point, dict) else point) or "N/A"
+                    lines.append(f"    - Content point: {label}")
+    return "\n".join(lines)
