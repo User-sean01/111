@@ -1,0 +1,12 @@
+# Rates
+
+<!-- Add numbered content points from NESA syllabus below -->
+
+1. Explain the difference between ratios and rates
+2. Represent given information as a unit rate
+3. Convert between rates
+4. Make comparisons between rates in a variety of practical contexts
+5. Compare unit prices to determine best buys
+6. Use rates to solve problems in a variety of practical contexts
+7. Interpret and analyse distance-time graphs to solve problems related to speed, distance and time
+8. Examine fuel consumption rates to compare the efficiency of vehicles

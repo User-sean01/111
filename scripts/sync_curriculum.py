@@ -1,7 +1,7 @@
 """
 Sync numbered content points from markdown files into the content_points table.
 
-Reads subtopics.content_path to find markdown files, parses numbered list items,
+Reads subsubtopics.content_path to find markdown files, parses numbered list items,
 and upserts them into the content_points table.
 
 Usage: python scripts/sync_curriculum.py
@@ -45,28 +45,28 @@ def sync(conn: pymysql.Connection) -> None:
     unchanged = 0
 
     with conn.cursor() as cur:
-        cur.execute("SELECT id, content_path FROM subtopics")
-        subtopics = cur.fetchall()
+        cur.execute("SELECT id, content_path FROM subsubtopics")
+        subsubtopics = cur.fetchall()
 
-    for subtopic_id, content_path in subtopics:
+    for subsubtopic_id, content_path in subsubtopics:
         if not content_path:
-            print(f"  WARNING: subtopic {subtopic_id} has no content_path, skipping")
+            print(f"  WARNING: subsubtopic {subsubtopic_id} has no content_path, skipping")
             continue
 
         filepath = PROJECT_ROOT / content_path
         if not filepath.is_file():
-            print(f"  WARNING: {filepath} does not exist, skipping subtopic {subtopic_id}")
+            print(f"  WARNING: {filepath} does not exist, skipping subsubtopic {subsubtopic_id}")
             continue
 
         points = parse_content_points(filepath)
         if not points:
-            print(f"  WARNING: {filepath} has no numbered items, skipping subtopic {subtopic_id}")
+            print(f"  WARNING: {filepath} has no numbered items, skipping subsubtopic {subsubtopic_id}")
             continue
 
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT sort_order, label FROM content_points WHERE subtopic_id = %s",
-                (subtopic_id,),
+                "SELECT sort_order, label FROM content_points WHERE subsubtopic_id = %s",
+                (subsubtopic_id,),
             )
             existing = {row[0]: row[1] for row in cur.fetchall()}
 
@@ -76,17 +76,17 @@ def sync(conn: pymysql.Connection) -> None:
                     if existing[sort_order] != label:
                         cur.execute(
                             "UPDATE content_points SET label = %s "
-                            "WHERE subtopic_id = %s AND sort_order = %s",
-                            (label, subtopic_id, sort_order),
+                            "WHERE subsubtopic_id = %s AND sort_order = %s",
+                            (label, subsubtopic_id, sort_order),
                         )
                         updated += 1
                     else:
                         unchanged += 1
                 else:
                     cur.execute(
-                        "INSERT INTO content_points (subtopic_id, sort_order, label) "
+                        "INSERT INTO content_points (subsubtopic_id, sort_order, label) "
                         "VALUES (%s, %s, %s)",
-                        (subtopic_id, sort_order, label),
+                        (subsubtopic_id, sort_order, label),
                     )
                     added += 1
 
@@ -95,8 +95,8 @@ def sync(conn: pymysql.Connection) -> None:
                 placeholders = ",".join(["%s"] * len(stale))
                 cur.execute(
                     f"DELETE FROM content_points "
-                    f"WHERE subtopic_id = %s AND sort_order IN ({placeholders})",
-                    [subtopic_id, *stale],
+                    f"WHERE subsubtopic_id = %s AND sort_order IN ({placeholders})",
+                    [subsubtopic_id, *stale],
                 )
                 deleted += len(stale)
 
