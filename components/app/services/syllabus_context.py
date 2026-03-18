@@ -21,6 +21,7 @@ HIERARCHY_TABLES = (
     "streams",
     "topics",
     "subtopics",
+    "subsubtopics",
     "content_points",
 )
 
@@ -533,6 +534,7 @@ def build_stream_tree(
     ).mappings().all()
 
     has_content_points = table_exists(db, "content_points")
+    has_subsubtopics = table_exists(db, "subsubtopics")
     topics: list[dict] = []
     for topic_row in topics_rows:
         sub_rows = db.execute(
@@ -551,7 +553,29 @@ def build_stream_tree(
         subtopic_mastery_values: list[float] = []
         for subtopic_row in sub_rows:
             points: list[dict] = []
-            if has_content_points:
+            if has_subsubtopics and has_content_points:
+                cp_rows = db.execute(
+                    text(
+                        """
+                        SELECT sst.name AS subsubtopic_name, cp.label
+                        FROM subsubtopics sst
+                        LEFT JOIN content_points cp ON cp.subsubtopic_id = sst.id
+                        WHERE sst.subtopic_id = :subtopic_id
+                        ORDER BY sst.sort_order, sst.id, cp.sort_order, cp.id
+                        """
+                    ),
+                    {"subtopic_id": subtopic_row["id"]},
+                ).mappings().all()
+                points = []
+                for row in cp_rows:
+                    label = str(row["label"] or "").strip()
+                    if label:
+                        point = {"label": label, "mastery": 0.0}
+                        subsubtopic_name = str(row["subsubtopic_name"] or "").strip()
+                        if subsubtopic_name:
+                            point["subsubtopic_name"] = subsubtopic_name
+                        points.append(point)
+            elif has_content_points:
                 cp_rows = db.execute(
                     text(
                         """
