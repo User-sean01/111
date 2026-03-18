@@ -1,25 +1,23 @@
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
- 
-import logging
-import re 
 
+import base64
+import io
+import logging
+import re
+
+from PIL import Image
+
+from ..core.auth import extract_jwt, get_optional_user_id
 from ..core.db import SessionLocal
+from ..core.sample_model import get_model, configure_genai
 from ..models.session import Session as UserSession
 from ..models.chat import ChatHistory
 from ..services.syllabus_context import (
     format_llm_syllabus_context,
     get_user_syllabus_context,
 )
-
-
-import base64
-import io
-from PIL import Image
-from ..core.sample_model import get_model, configure_genai
- 
-
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -32,41 +30,12 @@ def get_db():
         db.close()
 
 
-def _jwt(authorization: str | None, token: str | None) -> str:
-    if token:
-        return token
-    if authorization:
-        parts = authorization.split()
-        if len(parts) == 2 and parts[0].lower() == "bearer":
-            return parts[1]
-    raise HTTPException(status_code=401, detail="token required")
-
-
-def _optional_user_id(db: Session, authorization: str | None, token: str | None) -> int | None:
-    jwt: str | None = None
-    if token:
-        jwt = token
-    elif authorization:
-        parts = authorization.split()
-        if len(parts) == 2 and parts[0].lower() == "bearer":
-            jwt = parts[1]
-
-    if not jwt:
-        return None
-
-    sess = db.query(UserSession).filter(UserSession.token == jwt).first()
-    if not sess:
-        return None
-    return int(sess.user_id)
-
-
 def _pretty_title(title: str | None) -> str:
     """Return a user-friendly title, replacing base64-like blobs."""
     if not title:
         return "Chat"
     try:
         t = str(title)
-        import re
         if len(t) >= 40 and re.fullmatch(r"[A-Za-z0-9+/=]+", t or ""):
             return "Uploaded file"
         return t
@@ -76,7 +45,7 @@ def _pretty_title(title: str | None) -> str:
 
 @router.post("/history")
 def create_history(title: str | None = None, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -91,7 +60,7 @@ def create_history(title: str | None = None, authorization: str | None = Header(
 
 @router.get("/history")
 def list_history(authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -106,7 +75,7 @@ def list_history(authorization: str | None = Header(default=None), token: str | 
 
 @router.get("/history/{history_id}")
 def get_history(history_id: int, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -117,7 +86,7 @@ def get_history(history_id: int, authorization: str | None = Header(default=None
 
 @router.delete("/history/{history_id}")
 def delete_history(history_id: int, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -143,7 +112,7 @@ class HintIn(BaseModel):
 
 @router.post("/hint")
 def generate_hint(payload: HintIn, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    user_id = _optional_user_id(db, authorization, token)
+    user_id = get_optional_user_id(db, authorization, token)
     syllabus_context = None
     if user_id is not None:
         syllabus_context = _safe_load_syllabus_context(db, user_id)
@@ -363,7 +332,7 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
     using Socratic method to generate hint based on user answer.
     still send user and AI messages to chat_history.messages_json.
     """
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
