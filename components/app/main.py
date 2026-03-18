@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .routers import auth, profile, dashboard, question, attempt, chat, worksheet, practice_history, achievements
+from .routers import auth, profile, dashboard, question, attempt, chat, worksheet, practice_history, achievements, syllabus
 from .core.db import init_db, engine
 from .core.config import settings
 from sqlalchemy import text
@@ -26,6 +26,7 @@ def create_app() -> FastAPI:
     app.include_router(worksheet.router)
     app.include_router(practice_history.router)
     app.include_router(achievements.router)
+    app.include_router(syllabus.router)
     return app
 
 
@@ -55,5 +56,4 @@ def health_db():
         }
     except Exception as e:
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
-
 

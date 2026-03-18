@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { TrendingUp } from "lucide-react";
-import DashboardApp from "./DashboardApp";
+import SyllabusOverview from "./SyllabusOverview";
 import LoginCalendar from "@/components/LoginCalendar"
 
 // ====================
@@ -1367,8 +1367,8 @@ function OverviewSection({ modules, profile, loginDates }: any) {
 
       {/* ===== Modules bubble section (shown first) ===== */}
       <div className="rounded-xl bg-white/70 border border-white/60 p-5 shadow-sm relative z-10">
-        <h4 className="font-semibold text-slate-700 text-sm mb-3">📘 Modules & Concepts</h4>
-        <DashboardApp profile={profile} modules={modules} />
+        <h4 className="font-semibold text-slate-700 text-sm mb-3">📘 Syllabus Drill-down</h4>
+        <SyllabusOverview />
       </div>
 
       {/* ===== Calendar section (shown after modules) ===== */}
