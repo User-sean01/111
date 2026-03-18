@@ -10,6 +10,7 @@ from ..models.session import Session as UserSession
 from ..models.chat import ChatHistory
 from ..services.syllabus_context import (
     format_llm_syllabus_context,
+    get_user_syllabus_context,
 )
 
 
@@ -39,6 +40,24 @@ def _jwt(authorization: str | None, token: str | None) -> str:
         if len(parts) == 2 and parts[0].lower() == "bearer":
             return parts[1]
     raise HTTPException(status_code=401, detail="token required")
+
+
+def _optional_user_id(db: Session, authorization: str | None, token: str | None) -> int | None:
+    jwt: str | None = None
+    if token:
+        jwt = token
+    elif authorization:
+        parts = authorization.split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            jwt = parts[1]
+
+    if not jwt:
+        return None
+
+    sess = db.query(UserSession).filter(UserSession.token == jwt).first()
+    if not sess:
+        return None
+    return int(sess.user_id)
 
 
 def _pretty_title(title: str | None) -> str:
@@ -124,7 +143,11 @@ class HintIn(BaseModel):
 
 @router.post("/hint")
 def generate_hint(payload: HintIn, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    hint = generate_socratic_hint(payload.problem, payload.history)
+    user_id = _optional_user_id(db, authorization, token)
+    syllabus_context = None
+    if user_id is not None:
+        syllabus_context = _safe_load_syllabus_context(db, user_id)
+    hint = generate_socratic_hint(payload.problem, payload.history, syllabus_context=syllabus_context)
     return {"ok": True, "hint": hint}
 
 
@@ -166,6 +189,14 @@ def build_system_prompt(syllabus_context: dict | None = None) -> str:
     if not syllabus_block:
         return BASE_SYSTEM_PROMPT
     return f"{BASE_SYSTEM_PROMPT}\n\n{syllabus_block}"
+
+
+def _safe_load_syllabus_context(db: Session, user_id: int) -> dict | None:
+    try:
+        return get_user_syllabus_context(db, user_id)
+    except Exception as exc:
+        logging.warning("Failed to load syllabus context for user %s: %s", user_id, exc)
+        return None
 
 
 def clean_latex_format(text: str) -> str:
@@ -415,7 +446,8 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
 
     # generate Socratic hint
     try:
-        ai_text = generate_socratic_hint(problem, conv_hist)
+        syllabus_context = _safe_load_syllabus_context(db, int(sess.user_id))
+        ai_text = generate_socratic_hint(problem, conv_hist, syllabus_context=syllabus_context)
     except Exception:
         ai_text = "Thanks! I will think about it and get back to you."
 
