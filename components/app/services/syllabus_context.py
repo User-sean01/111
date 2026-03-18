@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from fastapi import HTTPException
 from sqlalchemy import inspect as sa_inspect, text
 from sqlalchemy.orm import Session
 
@@ -30,6 +29,47 @@ LLM_MAX_SUBTOPICS_PER_TOPIC = 4
 LLM_MAX_CONTENT_POINTS_PER_SUBTOPIC = 3
 
 
+# ---------------------------------------------------------------------------
+# Domain exceptions – routers translate these into HTTP responses
+# ---------------------------------------------------------------------------
+
+class SyllabusError(Exception):
+    """Base exception for syllabus service errors."""
+
+    def __init__(self, message: str, *, status_code: int = 400):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+class SyllabusNotFound(SyllabusError):
+    """Raised when a requested syllabus resource does not exist."""
+
+    def __init__(self, message: str = "resource not found"):
+        super().__init__(message, status_code=404)
+
+
+class SyllabusNotConfigured(SyllabusError):
+    """Raised when the syllabus hierarchy is not available or defaults are missing."""
+
+    def __init__(self, message: str = "syllabus not configured"):
+        super().__init__(message, status_code=400)
+
+
+# ---------------------------------------------------------------------------
+# Module-level caches to avoid repeated DB introspection within a process
+# ---------------------------------------------------------------------------
+
+_settings_table_created: bool = False
+_hierarchy_ready_cache: bool | None = None
+
+
+def _reset_caches() -> None:
+    """Reset module-level caches (useful in tests)."""
+    global _settings_table_created, _hierarchy_ready_cache
+    _settings_table_created = False
+    _hierarchy_ready_cache = None
+
+
 def table_exists(db: Session, table_name: str) -> bool:
     try:
         return bool(sa_inspect(db.get_bind()).has_table(table_name))
@@ -38,7 +78,13 @@ def table_exists(db: Session, table_name: str) -> bool:
 
 
 def hierarchy_ready(db: Session) -> bool:
-    return all(table_exists(db, table_name) for table_name in HIERARCHY_TABLES)
+    global _hierarchy_ready_cache
+    if _hierarchy_ready_cache is not None:
+        return _hierarchy_ready_cache
+    result = all(table_exists(db, table_name) for table_name in HIERARCHY_TABLES)
+    if result:
+        _hierarchy_ready_cache = True
+    return result
 
 
 def display_label(year_name: str | None, stream_name: str | None) -> str:
@@ -50,6 +96,9 @@ def display_label(year_name: str | None, stream_name: str | None) -> str:
 
 
 def ensure_user_settings_table(db: Session) -> None:
+    global _settings_table_created
+    if _settings_table_created:
+        return
     dialect = (db.get_bind().dialect.name or "").lower()
     if dialect.startswith("sqlite"):
         sql = """
@@ -81,6 +130,7 @@ def ensure_user_settings_table(db: Session) -> None:
         """
     db.execute(text(sql))
     db.commit()
+    _settings_table_created = True
 
 
 def first_stream_for_year(db: Session, year_level_id: int) -> dict | None:
@@ -296,7 +346,7 @@ def ensure_default_settings(db: Session, user_id: int) -> dict:
 
     default_ids = pick_default_hierarchy_ids(db)
     if not default_ids:
-        raise HTTPException(status_code=400, detail="default syllabus not configured")
+        raise SyllabusNotConfigured("default syllabus not configured")
 
     curriculum_id, year_level_id, stream_id = default_ids
     upsert_user_settings(
@@ -311,7 +361,7 @@ def ensure_default_settings(db: Session, user_id: int) -> dict:
 
     saved = load_saved_settings(db, user_id)
     if not saved:
-        raise HTTPException(status_code=500, detail="failed to initialize syllabus settings")
+        raise SyllabusError("failed to initialize syllabus settings", status_code=500)
     saved["source"] = "auto_default"
     return saved
 
@@ -338,11 +388,11 @@ def save_syllabus_settings(
     if _is_legacy_curriculum_id(curriculum_id):
         meta = _legacy_meta_for_curriculum_id(curriculum_id)
         if not meta:
-            raise HTTPException(status_code=400, detail="invalid legacy curriculum")
+            raise SyllabusError("invalid legacy curriculum")
 
         allowed_years = _legacy_year_levels(db, meta["code"])
         if int(year_level_id) not in allowed_years:
-            raise HTTPException(status_code=400, detail="invalid year_level for selected legacy curriculum")
+            raise SyllabusError("invalid year_level for selected legacy curriculum")
 
         upsert_user_settings(
             db=db,
@@ -357,7 +407,7 @@ def save_syllabus_settings(
         return {"ok": True, "has_saved": True, "settings": saved}
 
     if not hierarchy_ready(db):
-        raise HTTPException(status_code=400, detail="curriculum hierarchy tables not available")
+        raise SyllabusNotConfigured("curriculum hierarchy tables not available")
 
     year_row = db.execute(
         text(
@@ -371,15 +421,15 @@ def save_syllabus_settings(
         {"year_level_id": year_level_id},
     ).mappings().first()
     if not year_row:
-        raise HTTPException(status_code=400, detail="invalid year_level_id")
+        raise SyllabusError("invalid year_level_id")
     if int(year_row["curriculum_id"]) != int(curriculum_id):
-        raise HTTPException(status_code=400, detail="year_level does not belong to curriculum")
+        raise SyllabusError("year_level does not belong to curriculum")
 
     selected_stream_id = stream_id
     if selected_stream_id is None:
         first = first_stream_for_year(db, int(year_level_id))
         if not first:
-            raise HTTPException(status_code=400, detail="no stream available for selected year level")
+            raise SyllabusError("no stream available for selected year level")
         selected_stream_id = int(first["id"])
 
     stream_row = db.execute(
@@ -394,7 +444,7 @@ def save_syllabus_settings(
         {"stream_id": selected_stream_id, "year_level_id": year_level_id},
     ).mappings().first()
     if not stream_row:
-        raise HTTPException(status_code=400, detail="stream does not belong to year_level")
+        raise SyllabusError("stream does not belong to year_level")
 
     upsert_user_settings(
         db=db,
@@ -478,7 +528,7 @@ def build_stream_tree(
             curriculum_id, year_level_id = decoded
             meta = _legacy_meta_for_curriculum_id(curriculum_id)
             if not meta:
-                raise HTTPException(status_code=404, detail="legacy stream not found")
+                raise SyllabusNotFound("legacy stream not found")
             context = {
                 "selection_kind": "legacy",
                 "curriculum_code": meta["code"],
@@ -519,7 +569,7 @@ def build_stream_tree(
         {"stream_id": chosen_stream_id},
     ).mappings().first()
     if not context:
-        raise HTTPException(status_code=404, detail="stream not found")
+        raise SyllabusNotFound("stream not found")
 
     topics_rows = db.execute(
         text(
