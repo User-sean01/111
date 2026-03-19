@@ -1,21 +1,23 @@
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
- 
-import logging
-import re 
-
-from ..core.db import SessionLocal
-from ..models.session import Session as UserSession
-from ..models.chat import ChatHistory
-
 
 import base64
 import io
-from PIL import Image
-from ..core.sample_model import get_model, configure_genai
- 
+import logging
+import re
 
+from PIL import Image
+
+from ..core.auth import extract_jwt, get_optional_user_id
+from ..core.db import SessionLocal
+from ..core.sample_model import get_model, configure_genai
+from ..models.session import Session as UserSession
+from ..models.chat import ChatHistory
+from ..services.syllabus_context import (
+    format_llm_syllabus_context,
+    get_user_syllabus_context,
+)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -28,23 +30,12 @@ def get_db():
         db.close()
 
 
-def _jwt(authorization: str | None, token: str | None) -> str:
-    if token:
-        return token
-    if authorization:
-        parts = authorization.split()
-        if len(parts) == 2 and parts[0].lower() == "bearer":
-            return parts[1]
-    raise HTTPException(status_code=401, detail="token required")
-
-
 def _pretty_title(title: str | None) -> str:
     """Return a user-friendly title, replacing base64-like blobs."""
     if not title:
         return "Chat"
     try:
         t = str(title)
-        import re
         if len(t) >= 40 and re.fullmatch(r"[A-Za-z0-9+/=]+", t or ""):
             return "Uploaded file"
         return t
@@ -54,7 +45,7 @@ def _pretty_title(title: str | None) -> str:
 
 @router.post("/history")
 def create_history(title: str | None = None, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -69,7 +60,7 @@ def create_history(title: str | None = None, authorization: str | None = Header(
 
 @router.get("/history")
 def list_history(authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -84,7 +75,7 @@ def list_history(authorization: str | None = Header(default=None), token: str | 
 
 @router.get("/history/{history_id}")
 def get_history(history_id: int, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -95,7 +86,7 @@ def get_history(history_id: int, authorization: str | None = Header(default=None
 
 @router.delete("/history/{history_id}")
 def delete_history(history_id: int, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -121,23 +112,28 @@ class HintIn(BaseModel):
 
 @router.post("/hint")
 def generate_hint(payload: HintIn, authorization: str | None = Header(default=None), token: str | None = None, db: Session = Depends(get_db)):
-    # guest mode, no auth required
-    hint = generate_socratic_hint(payload.problem, payload.history)
+    user_id = get_optional_user_id(db, authorization, token)
+    syllabus_context = None
+    if user_id is not None:
+        syllabus_context = _safe_load_syllabus_context(db, user_id)
+    hint = generate_socratic_hint(payload.problem, payload.history, syllabus_context=syllabus_context)
     return {"ok": True, "hint": hint}
 
 
 # ---------------- Gemini System Prompt ----------------
 
-SYSTEM_PROMPT = """
-You are "Sparky," an AI math tutor with the personality of a calm, patient, and encouraging mentor for students in Years 4-7.
+BASE_SYSTEM_PROMPT = """
+You are "Sparky," an AI math tutor with the personality of a calm, patient, and encouraging mentor for school students learning mathematics.
 Your teaching method is strictly Socratic.
 
 **Your Core Principles:**
 - **NEVER give the direct answer.** Your purpose is to guide, not to provide solutions.
 - **Offer Sincere Encouragement.** Your feedback should be positive but grounded and specific. Acknowledge the student's process and progress. Praise their specific actions and insights rather than using generic, overly enthusiastic compliments.
 - **Use Formatting for Clarity.** Use Markdown (like **bold** or lists) to emphasize key terms. For suitable mathematical equations, variables, and symbols, use LaTeX format (`$...$` for inline, `$$...$$` for block) to ensure they are rendered correctly.
-- **Keep your language simple** and appropriate for a Year 4-Year 7 student.
+- **Keep your language simple** and appropriate for the student's apparent school level.
 - **Analyze the conversation history** to provide relevant help.
+- **Use syllabus context when available.** If a syllabus context block is provided, align your explanations to it when relevant.
+- **Do not fake syllabus alignment.** If the question appears outside the provided syllabus context, say so briefly and still help at a general level.
 
 **Your Conversational Flow:**
 Your conversations follow a clear three-phase structure:
@@ -155,6 +151,21 @@ Your conversations follow a clear three-phase structure:
     - Your final response must be a positive and encouraging closing statement. **Do not ask any more math questions.**
     - Example closing statements: "You did it! That's exactly right. Fantastic job today!", "Perfect! You've clearly understood the concept. I'm impressed! Feel free to bring me another problem anytime."
 """
+
+
+def build_system_prompt(syllabus_context: dict | None = None) -> str:
+    syllabus_block = format_llm_syllabus_context(syllabus_context)
+    if not syllabus_block:
+        return BASE_SYSTEM_PROMPT
+    return f"{BASE_SYSTEM_PROMPT}\n\n{syllabus_block}"
+
+
+def _safe_load_syllabus_context(db: Session, user_id: int) -> dict | None:
+    try:
+        return get_user_syllabus_context(db, user_id)
+    except Exception as exc:
+        logging.warning("Failed to load syllabus context for user %s: %s", user_id, exc)
+        return None
 
 
 def clean_latex_format(text: str) -> str:
@@ -205,13 +216,17 @@ def clean_latex_format(text: str) -> str:
             
     return "".join(result)
 
-def generate_socratic_hint(student_problem: dict, conversation_history: list) -> str:
+def generate_socratic_hint(
+    student_problem: dict,
+    conversation_history: list,
+    syllabus_context: dict | None = None,
+) -> str:
     try:
         problem_type = student_problem.get('type', 'text')
         model_name = 'gemini-2.5-flash'
 
         configure_genai()
-        model = get_model(model_name, system_instruction=SYSTEM_PROMPT)
+        model = get_model(model_name, system_instruction=build_system_prompt(syllabus_context))
 
         user_prompt_parts: list = []
         if not conversation_history:
@@ -317,7 +332,7 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
     using Socratic method to generate hint based on user answer.
     still send user and AI messages to chat_history.messages_json.
     """
-    jwt = _jwt(authorization, token)
+    jwt = extract_jwt(authorization, token)
     sess = db.query(UserSession).filter(UserSession.token == jwt).first()
     if not sess:
         raise HTTPException(status_code=401, detail="unauthorized")
@@ -400,7 +415,8 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
 
     # generate Socratic hint
     try:
-        ai_text = generate_socratic_hint(problem, conv_hist)
+        syllabus_context = _safe_load_syllabus_context(db, int(sess.user_id))
+        ai_text = generate_socratic_hint(problem, conv_hist, syllabus_context=syllabus_context)
     except Exception:
         ai_text = "Thanks! I will think about it and get back to you."
 
@@ -449,5 +465,3 @@ def submit_chat_attempt(payload: SubmitAnswerIn, authorization: str | None = Hea
     db.commit()
 
     return {"ok": True, "history_id": h.id, "reply": ai_text}
-
-
