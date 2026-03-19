@@ -5,6 +5,12 @@ const API_BASE = (import.meta as any).env?.VITE_API_BASE || "/api";
 
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
+// Compute a simple arithmetic mean and safely handle empty arrays.
+const average = (values: number[]) => {
+  if (!values.length) return 0;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+};
+
 type BubbleProps = {
   size?: number;
   ratio?: number;
@@ -73,11 +79,19 @@ type ContentPointNode = {
   mastery: number;
 };
 
+type SubSubtopicNode = {
+  id: number;
+  name: string;
+  mastery: number;
+  content_points: ContentPointNode[];
+};
+
 type SubtopicNode = {
   id: number;
   name: string;
   mastery: number;
   content_points: ContentPointNode[];
+  subsubtopics: SubSubtopicNode[];
 };
 
 type TopicNode = {
@@ -97,13 +111,108 @@ type StreamTreeResponse = {
   topics: TopicNode[];
 };
 
+type DisplayNode = {
+  id: string;
+  name: string;
+  mastery: number;
+  children: DisplayNode[];
+  contentPoints: ContentPointNode[];
+};
+
+// Normalize API content points so rendering always gets objects with label/mastery.
+const normalizeContentPoints = (rawPoints: any[]): ContentPointNode[] => {
+  const points: ContentPointNode[] = (rawPoints || []).map((cp: any) => {
+    if (typeof cp === "string") {
+      return { label: cp || "N/A", mastery: 0 };
+    }
+    return {
+      label: String(cp?.label || "N/A"),
+      mastery: clamp01(Number(cp?.mastery ?? 0)),
+    };
+  });
+  return points.length ? points : [{ label: "N/A", mastery: 0 }];
+};
+
+// Reuse an existing node by id or create a new one in place.
+const getOrCreateNode = (children: DisplayNode[], id: string, name: string, mastery = 0): DisplayNode => {
+  const existing = children.find((node) => node.id === id);
+  if (existing) {
+    existing.mastery = clamp01(Math.max(existing.mastery, mastery));
+    return existing;
+  }
+  const node: DisplayNode = {
+    id,
+    name: name || "N/A",
+    mastery: clamp01(mastery),
+    children: [],
+    contentPoints: [],
+  };
+  children.push(node);
+  return node;
+};
+
+// Convert the DB topic/subtopic/subsubtopic payload into one display tree.
+const buildDisplayTree = (topics: TopicNode[]): DisplayNode[] => {
+  const roots: DisplayNode[] = [];
+
+  for (const topic of topics) {
+    const topicNode = getOrCreateNode(
+      roots,
+      `topic:${topic.id}`,
+      String(topic.name || "N/A"),
+      clamp01(Number(topic.mastery ?? 0))
+    );
+
+    const rawSubtopics = Array.isArray(topic.subtopics) ? topic.subtopics : [];
+    for (const subtopic of rawSubtopics) {
+      const subtopicNode = getOrCreateNode(
+        topicNode.children,
+        `subtopic:${subtopic.id}`,
+        String(subtopic.name || "N/A"),
+        clamp01(Number(subtopic.mastery ?? 0))
+      );
+
+      const rawSubsubtopics = Array.isArray(subtopic.subsubtopics) ? subtopic.subsubtopics : [];
+      if (rawSubsubtopics.length > 0) {
+        for (const subsubtopic of rawSubsubtopics) {
+          const subsubtopicNode = getOrCreateNode(
+            subtopicNode.children,
+            `subsubtopic:${subsubtopic.id}`,
+            String(subsubtopic.name || "N/A"),
+            clamp01(Number(subsubtopic.mastery ?? 0))
+          );
+          subsubtopicNode.contentPoints = normalizeContentPoints(subsubtopic.content_points || []);
+        }
+      } else {
+        subtopicNode.contentPoints = normalizeContentPoints(subtopic.content_points || []);
+      }
+    }
+  }
+
+  // Roll up mastery from leaves to parents for the bubble percentages.
+  const applyMastery = (node: DisplayNode): number => {
+    if (node.children.length > 0) {
+      node.mastery = clamp01(average(node.children.map(applyMastery)));
+      return node.mastery;
+    }
+    if (node.contentPoints.length > 0) {
+      node.mastery = clamp01(average(node.contentPoints.map((point) => clamp01(point.mastery))));
+      return node.mastery;
+    }
+    node.mastery = clamp01(node.mastery);
+    return node.mastery;
+  };
+
+  roots.forEach(applyMastery);
+  return roots;
+};
+
 const SyllabusOverview: React.FC = () => {
   const [token, setToken] = useState(localStorage.getItem("token") || "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [tree, setTree] = useState<StreamTreeResponse | null>(null);
-  const [activeTopicId, setActiveTopicId] = useState<number | null>(null);
-  const [activeSubtopicId, setActiveSubtopicId] = useState<number | null>(null);
+  const [activePath, setActivePath] = useState<string[]>([]);
 
   useEffect(() => {
     function syncToken() {
@@ -137,27 +246,31 @@ const SyllabusOverview: React.FC = () => {
       const normalizedTopics: TopicNode[] = rawTopics.map((topic: any) => {
         const rawSubtopics = Array.isArray(topic?.subtopics) ? topic.subtopics : [];
         const subtopics: SubtopicNode[] = rawSubtopics.map((sub: any) => {
-          const rawPoints = Array.isArray(sub?.content_points) ? sub.content_points : [];
-          const contentPoints: ContentPointNode[] = rawPoints.map((cp: any) => {
-            if (typeof cp === "string") {
-              return { label: cp || "N/A", mastery: 0 };
-            }
-            return {
-              label: String(cp?.label || "N/A"),
-              mastery: clamp01(Number(cp?.mastery ?? 0)),
-            };
-          });
+          const rawSubsubtopics = Array.isArray(sub?.subsubtopics) ? sub.subsubtopics : [];
+          const subsubtopics: SubSubtopicNode[] = rawSubsubtopics.map((sst: any) => ({
+            id: Number(sst?.id),
+            name: String(sst?.name || "N/A"),
+            mastery: clamp01(Number(sst?.mastery ?? 0)),
+            content_points: normalizeContentPoints(Array.isArray(sst?.content_points) ? sst.content_points : []),
+          }));
+
+          const normalizedFlatPoints = normalizeContentPoints(
+            Array.isArray(sub?.content_points) ? sub.content_points : []
+          );
+
           const subtopicMastery =
             typeof sub?.mastery === "number"
               ? clamp01(sub.mastery)
-              : contentPoints.length
-                ? clamp01(contentPoints.reduce((sum, p) => sum + p.mastery, 0) / contentPoints.length)
-                : 0;
+              : subsubtopics.length
+                ? clamp01(average(subsubtopics.map((node) => node.mastery)))
+                : clamp01(average(normalizedFlatPoints.map((point) => point.mastery)));
+
           return {
             id: Number(sub?.id),
             name: String(sub?.name || "N/A"),
             mastery: subtopicMastery,
-            content_points: contentPoints.length ? contentPoints : [{ label: "N/A", mastery: 0 }],
+            content_points: normalizedFlatPoints,
+            subsubtopics,
           };
         });
 
@@ -165,7 +278,7 @@ const SyllabusOverview: React.FC = () => {
           typeof topic?.mastery === "number"
             ? clamp01(topic.mastery)
             : subtopics.length
-              ? clamp01(subtopics.reduce((sum, s) => sum + s.mastery, 0) / subtopics.length)
+              ? clamp01(average(subtopics.map((sub) => sub.mastery)))
               : 0;
 
         return {
@@ -195,43 +308,47 @@ const SyllabusOverview: React.FC = () => {
 
   useEffect(() => {
     function onUpdated() {
-      setActiveTopicId(null);
-      setActiveSubtopicId(null);
+      setActivePath([]);
       void loadTree();
     }
     window.addEventListener("syllabus-settings-updated", onUpdated as any);
     return () => window.removeEventListener("syllabus-settings-updated", onUpdated as any);
   }, [token]);
 
-  const topics = tree?.topics || [];
-  const activeTopic = useMemo(
-    () => topics.find((t) => t.id === activeTopicId) || null,
-    [topics, activeTopicId]
-  );
-  const activeSubtopic = useMemo(
-    () => activeTopic?.subtopics.find((s) => s.id === activeSubtopicId) || null,
-    [activeTopic, activeSubtopicId]
-  );
+  const rootNodes = useMemo(() => buildDisplayTree(tree?.topics || []), [tree]);
+
+  const navigationState = useMemo(() => {
+    let currentNodes = rootNodes;
+    const breadcrumbs: DisplayNode[] = [];
+
+    for (const nodeId of activePath) {
+      const nextNode = currentNodes.find((node) => node.id === nodeId);
+      if (!nextNode) break;
+      breadcrumbs.push(nextNode);
+      currentNodes = nextNode.children;
+    }
+
+    const activeNode = breadcrumbs.length ? breadcrumbs[breadcrumbs.length - 1] : null;
+    return { currentNodes, breadcrumbs, activeNode };
+  }, [rootNodes, activePath]);
+
+  const showContentCard = !!navigationState.activeNode && navigationState.activeNode.children.length === 0;
 
   const title = useMemo(() => {
     const contextLabel = tree?.context?.display_label || "Syllabus";
-    if (!activeTopic) return contextLabel;
-    if (!activeSubtopic) return `${activeTopic.name} — Subtopics`;
-    return `${activeTopic.name} — ${activeSubtopic.name} — Content Points`;
-  }, [tree, activeTopic, activeSubtopic]);
+    if (!navigationState.breadcrumbs.length) return contextLabel;
+    const trail = navigationState.breadcrumbs.map((node) => node.name).join(" — ");
+    return `${contextLabel} — ${trail}`;
+  }, [tree, navigationState.breadcrumbs]);
 
   const handleReturn = () => {
-    if (activeSubtopic) {
-      setActiveSubtopicId(null);
-      return;
-    }
-    setActiveTopicId(null);
+    setActivePath((prev) => prev.slice(0, -1));
   };
 
   if (!token) return <p className="text-sm text-slate-500">Please login to view syllabus overview.</p>;
   if (loading) return <p className="text-sm text-slate-500">Loading syllabus...</p>;
   if (error) return <p className="text-sm text-red-600">{error}</p>;
-  if (!tree?.context || topics.length === 0) {
+  if (!tree?.context || rootNodes.length === 0) {
     return (
       <p className="text-sm text-slate-500">
         No syllabus data available yet. Go to Syllabus Settings and save your selection.
@@ -243,7 +360,7 @@ const SyllabusOverview: React.FC = () => {
     <div className="w-full text-slate-800">
       <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-6">
         <h1 className="text-2xl font-bold tracking-tight md:text-3xl">{title}</h1>
-        {(activeTopicId !== null || activeSubtopicId !== null) && (
+        {activePath.length > 0 && (
           <button
             onClick={handleReturn}
             className="rounded-xl bg-slate-200 px-3 py-2 font-medium shadow hover:shadow-md active:scale-95"
@@ -255,48 +372,27 @@ const SyllabusOverview: React.FC = () => {
 
       <main className="mx-auto max-w-6xl px-4 pb-12">
         <AnimatePresence mode="wait">
-          {!activeTopic ? (
+          {!showContentCard ? (
             <motion.section
-              key="topic-view"
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-            >
-              <div className="grid grid-cols-2 place-items-center gap-6 sm:grid-cols-3 md:grid-cols-4">
-                {topics.map((topic) => (
-                  <Bubble
-                    key={topic.id}
-                    size={160}
-                    ratio={topic.mastery}
-                    onClick={() => setActiveTopicId(topic.id)}
-                    label={`topic-${topic.id}`}
-                    subLabel={topic.name}
-                    className="bg-white"
-                  />
-                ))}
-              </div>
-            </motion.section>
-          ) : !activeSubtopic ? (
-            <motion.section
-              key="subtopic-view"
+              key={`node-view-${activePath.join("/") || "root"}`}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
             >
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
                 <div className="mb-4">
-                  <h2 className="text-lg font-semibold text-slate-800">Subtopics</h2>
-                  <p className="text-xs text-slate-500">Progress by subtopic inside {activeTopic.name}</p>
+                  <h2 className="text-lg font-semibold text-slate-800">Syllabus Levels</h2>
+                  <p className="text-xs text-slate-500">Select a node to drill down to content points.</p>
                 </div>
                 <div className="grid grid-cols-2 place-items-center gap-6 sm:grid-cols-3 md:grid-cols-4">
-                  {activeTopic.subtopics.map((sub) => (
+                  {navigationState.currentNodes.map((node) => (
                     <Bubble
-                      key={sub.id}
-                      size={140}
-                      ratio={sub.mastery}
-                      onClick={() => setActiveSubtopicId(sub.id)}
-                      label={`subtopic-${sub.id}`}
-                      subLabel={sub.name}
+                      key={node.id}
+                      size={160}
+                      ratio={node.mastery}
+                      onClick={() => setActivePath((prev) => [...prev, node.id])}
+                      label={node.id}
+                      subLabel={node.name}
                       className="bg-white"
                     />
                   ))}
@@ -305,7 +401,7 @@ const SyllabusOverview: React.FC = () => {
             </motion.section>
           ) : (
             <motion.section
-              key="content-point-view"
+              key={`content-card-${navigationState.activeNode?.id || "none"}`}
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
@@ -313,20 +409,14 @@ const SyllabusOverview: React.FC = () => {
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
                 <div className="mb-4">
                   <h2 className="text-lg font-semibold text-slate-800">Content Points</h2>
-                  <p className="text-xs text-slate-500">Progress by content point inside {activeSubtopic.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {navigationState.activeNode ? `Showing all content points for ${navigationState.activeNode.name}.` : ""}
+                  </p>
                 </div>
-                <div className="grid grid-cols-2 place-items-center gap-6 sm:grid-cols-3 md:grid-cols-4">
-                  {activeSubtopic.content_points.map((point, idx) => (
-                    <div key={idx} className="flex flex-col items-center">
-                      <Bubble
-                        size={140}
-                        ratio={clamp01(point.mastery)}
-                        label={`content-point-${activeSubtopic.id}-${idx}`}
-                        className="bg-white"
-                      />
-                      <div className="mt-2 max-w-[160px] break-words px-1 text-center text-xs text-slate-700 sm:text-sm">
-                        {point.label || "N/A"}
-                      </div>
+                <div className="space-y-3">
+                  {(navigationState.activeNode?.contentPoints || []).map((point, idx) => (
+                    <div key={`${navigationState.activeNode?.id || "cp"}-${idx}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                      <div className="text-sm text-slate-800">{point.label || "N/A"}</div>
                     </div>
                   ))}
                 </div>

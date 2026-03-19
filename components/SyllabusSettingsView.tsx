@@ -121,7 +121,7 @@ const SyllabusSettingsView: React.FC = () => {
       setYearLevels(Array.isArray(data.year_levels) ? data.year_levels : []);
     } catch {
       setYearLevels([]);
-      setMessage("Failed to load year levels.");
+      setMessage("Failed to load stage/year levels.");
     }
   }
 
@@ -246,7 +246,7 @@ const SyllabusSettingsView: React.FC = () => {
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-500 mb-2">Year Level</label>
+                <label className="block text-xs font-medium text-slate-500 mb-2">Stage / Year Level</label>
                 <select
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm"
                   value={selectedYearLevelId ?? ""}
@@ -262,7 +262,7 @@ const SyllabusSettingsView: React.FC = () => {
                   }}
                   disabled={!selectedCurriculumId}
                 >
-                  <option value="">Select year level</option>
+                  <option value="">Select stage/year level</option>
                   {yearLevels.map((y) => (
                     <option key={y.id} value={y.id}>
                       {y.name}
