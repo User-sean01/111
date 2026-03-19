@@ -62,6 +62,30 @@ class SyllabusNotConfigured(SyllabusError):
 _settings_table_created: bool = False
 _hierarchy_ready_cache: bool | None = None
 
+STAGE_4_ID = -4001
+STAGE_5_ID = -5001
+STAGE_GROUPS: dict[int, dict] = {
+    STAGE_4_ID: {
+        "id": STAGE_4_ID,
+        "label": "Stage 4 (Year 7-8)",
+        "year_names": ("Year 7", "Year 8"),
+        "canonical_year_name": "Year 7",
+        "sort_order": 1,
+    },
+    STAGE_5_ID: {
+        "id": STAGE_5_ID,
+        "label": "Stage 5 (Year 9-10)",
+        "year_names": ("Year 9", "Year 10"),
+        "canonical_year_name": "Year 9",
+        "sort_order": 2,
+    },
+}
+
+YEAR_TO_STAGE: dict[str, int] = {}
+for _stage_id, _stage in STAGE_GROUPS.items():
+    for _year_name in _stage["year_names"]:
+        YEAR_TO_STAGE[_year_name] = _stage_id
+
 
 def _reset_caches() -> None:
     """Reset module-level caches (useful in tests)."""
@@ -93,6 +117,30 @@ def display_label(year_name: str | None, stream_name: str | None) -> str:
     if year and stream:
         return f"{year} — {stream}"
     return year or stream or "Syllabus"
+
+
+def _is_stage_alias_year_level_id(year_level_id: int) -> bool:
+    # Stage aliases are synthetic IDs exposed to the settings UI.
+    return int(year_level_id) in STAGE_GROUPS
+
+
+def _stage_for_year_name(year_name: str | None) -> dict | None:
+    # Map a concrete year label (for example "Year 7") to its stage group.
+    if not year_name:
+        return None
+    stage_id = YEAR_TO_STAGE.get(str(year_name))
+    if stage_id is None:
+        return None
+    return STAGE_GROUPS.get(stage_id)
+
+
+def _is_nsw_curriculum(db: Session, curriculum_id: int) -> bool:
+    # Stage 4/5 grouping only applies to NSW curriculum selections.
+    row = db.execute(
+        text("SELECT code FROM curricula WHERE id = :curriculum_id LIMIT 1"),
+        {"curriculum_id": curriculum_id},
+    ).mappings().first()
+    return bool(row and str(row["code"] or "").strip().lower() == "nsw")
 
 
 def ensure_user_settings_table(db: Session) -> None:
@@ -277,13 +325,43 @@ def load_saved_settings(db: Session, user_id: int) -> dict | None:
 
     year_name = row["year_level_name"]
     stream_name = row["stream_name"]
+    normalized_year_level_id = int(row["year_level_id"])
+    normalized_stream_id = int(row["stream_id"])
+
+    if str(row["curriculum_code"] or "").strip().lower() == "nsw":
+        stage = _stage_for_year_name(str(year_name or ""))
+        if stage:
+            normalized_year_level_id = int(stage["id"])
+            year_name = stage["label"]
+            canonical_stream = db.execute(
+                text(
+                    """
+                    SELECT st.id
+                    FROM streams st
+                    JOIN year_levels y ON y.id = st.year_level_id
+                    WHERE y.curriculum_id = :curriculum_id
+                      AND y.name = :canonical_year_name
+                      AND st.name = :stream_name
+                    ORDER BY st.sort_order, st.id
+                    LIMIT 1
+                    """
+                ),
+                {
+                    "curriculum_id": int(row["curriculum_id"]),
+                    "canonical_year_name": stage["canonical_year_name"],
+                    "stream_name": stream_name,
+                },
+            ).mappings().first()
+            if canonical_stream:
+                normalized_stream_id = int(canonical_stream["id"])
+
     return {
         "curriculum_id": int(row["curriculum_id"]),
         "curriculum_code": row["curriculum_code"],
         "curriculum_name": row["curriculum_name"],
-        "year_level_id": int(row["year_level_id"]),
+        "year_level_id": normalized_year_level_id,
         "year_level_name": year_name,
-        "stream_id": int(row["stream_id"]),
+        "stream_id": normalized_stream_id,
         "stream_name": stream_name,
         "subject_code": row["subject_code"],
         "syllabus_version": row["syllabus_version"],
@@ -409,48 +487,123 @@ def save_syllabus_settings(
     if not hierarchy_ready(db):
         raise SyllabusNotConfigured("curriculum hierarchy tables not available")
 
-    year_row = db.execute(
-        text(
-            """
-            SELECT y.id, y.curriculum_id
-            FROM year_levels y
-            WHERE y.id = :year_level_id
-            LIMIT 1
-            """
-        ),
-        {"year_level_id": year_level_id},
-    ).mappings().first()
-    if not year_row:
-        raise SyllabusError("invalid year_level_id")
-    if int(year_row["curriculum_id"]) != int(curriculum_id):
-        raise SyllabusError("year_level does not belong to curriculum")
-
+    resolved_year_level_id = int(year_level_id)
     selected_stream_id = stream_id
-    if selected_stream_id is None:
-        first = first_stream_for_year(db, int(year_level_id))
-        if not first:
-            raise SyllabusError("no stream available for selected year level")
-        selected_stream_id = int(first["id"])
 
-    stream_row = db.execute(
-        text(
-            """
-            SELECT id
-            FROM streams
-            WHERE id = :stream_id AND year_level_id = :year_level_id
-            LIMIT 1
-            """
-        ),
-        {"stream_id": selected_stream_id, "year_level_id": year_level_id},
-    ).mappings().first()
-    if not stream_row:
-        raise SyllabusError("stream does not belong to year_level")
+    if _is_stage_alias_year_level_id(resolved_year_level_id):
+        if not _is_nsw_curriculum(db, int(curriculum_id)):
+            raise SyllabusError("stage selection is only available for NSW curriculum")
+
+        stage = STAGE_GROUPS.get(resolved_year_level_id)
+        if not stage:
+            raise SyllabusError("invalid stage selection")
+
+        canonical_year_row = db.execute(
+            text(
+                """
+                SELECT id
+                FROM year_levels
+                WHERE curriculum_id = :curriculum_id
+                  AND name = :canonical_year_name
+                LIMIT 1
+                """
+            ),
+            {
+                "curriculum_id": curriculum_id,
+                "canonical_year_name": stage["canonical_year_name"],
+            },
+        ).mappings().first()
+        if not canonical_year_row:
+            raise SyllabusError("stage is not configured in selected curriculum")
+        resolved_year_level_id = int(canonical_year_row["id"])
+
+        if selected_stream_id is None:
+            first = first_stream_for_year(db, resolved_year_level_id)
+            if not first:
+                raise SyllabusError("no stream available for selected stage")
+            selected_stream_id = int(first["id"])
+        else:
+            stream_any = db.execute(
+                text(
+                    """
+                    SELECT st.id, st.name, y.name AS year_level_name
+                    FROM streams st
+                    JOIN year_levels y ON y.id = st.year_level_id
+                    WHERE st.id = :stream_id
+                      AND y.curriculum_id = :curriculum_id
+                    LIMIT 1
+                    """
+                ),
+                {"stream_id": selected_stream_id, "curriculum_id": curriculum_id},
+            ).mappings().first()
+            if not stream_any:
+                raise SyllabusError("invalid stream_id")
+            if str(stream_any["year_level_name"]) not in stage["year_names"]:
+                raise SyllabusError("stream does not belong to selected stage")
+
+            canonical_stream = db.execute(
+                text(
+                    """
+                    SELECT st.id
+                    FROM streams st
+                    JOIN year_levels y ON y.id = st.year_level_id
+                    WHERE y.curriculum_id = :curriculum_id
+                      AND y.name = :canonical_year_name
+                      AND st.name = :stream_name
+                    ORDER BY st.sort_order, st.id
+                    LIMIT 1
+                    """
+                ),
+                {
+                    "curriculum_id": curriculum_id,
+                    "canonical_year_name": stage["canonical_year_name"],
+                    "stream_name": stream_any["name"],
+                },
+            ).mappings().first()
+            selected_stream_id = int(canonical_stream["id"]) if canonical_stream else int(selected_stream_id)
+
+    else:
+        year_row = db.execute(
+            text(
+                """
+                SELECT y.id, y.curriculum_id
+                FROM year_levels y
+                WHERE y.id = :year_level_id
+                LIMIT 1
+                """
+            ),
+            {"year_level_id": resolved_year_level_id},
+        ).mappings().first()
+        if not year_row:
+            raise SyllabusError("invalid year_level_id")
+        if int(year_row["curriculum_id"]) != int(curriculum_id):
+            raise SyllabusError("year_level does not belong to curriculum")
+
+        if selected_stream_id is None:
+            first = first_stream_for_year(db, resolved_year_level_id)
+            if not first:
+                raise SyllabusError("no stream available for selected year level")
+            selected_stream_id = int(first["id"])
+
+        stream_row = db.execute(
+            text(
+                """
+                SELECT id
+                FROM streams
+                WHERE id = :stream_id AND year_level_id = :year_level_id
+                LIMIT 1
+                """
+            ),
+            {"stream_id": selected_stream_id, "year_level_id": resolved_year_level_id},
+        ).mappings().first()
+        if not stream_row:
+            raise SyllabusError("stream does not belong to year_level")
 
     upsert_user_settings(
         db=db,
         user_id=user_id,
         curriculum_id=curriculum_id,
-        year_level_id=year_level_id,
+        year_level_id=resolved_year_level_id,
         stream_id=int(selected_stream_id),
         subject_code=subject_code,
         syllabus_version=syllabus_version,
@@ -479,7 +632,7 @@ def get_syllabus_options(
                 years = _legacy_year_levels(db, meta["code"])
                 year_levels = [{"id": year, "name": f"Year {year}", "sort_order": year} for year in years]
         elif hierarchy_ready(db):
-            year_levels = [
+            raw_year_levels = [
                 dict(row)
                 for row in db.execute(
                     text(
@@ -493,11 +646,69 @@ def get_syllabus_options(
                     {"curriculum_id": curriculum_id},
                 ).mappings().all()
             ]
+            if _is_nsw_curriculum(db, int(curriculum_id)):
+                present_year_names = {str(row["name"]) for row in raw_year_levels}
+                year_levels = []
+                for stage in STAGE_GROUPS.values():
+                    if any(year_name in present_year_names for year_name in stage["year_names"]):
+                        year_levels.append(
+                            {
+                                "id": int(stage["id"]),
+                                "name": str(stage["label"]),
+                                "sort_order": int(stage["sort_order"]),
+                            }
+                        )
+                for row in raw_year_levels:
+                    if str(row["name"]) in YEAR_TO_STAGE:
+                        continue
+                    year_levels.append(row)
+            else:
+                year_levels = raw_year_levels
 
     streams: list[dict] = []
     if year_level_id is not None:
         if curriculum_id is not None and _is_legacy_curriculum_id(curriculum_id):
             streams = [{"id": _legacy_stream_id(curriculum_id, int(year_level_id)), "name": "General", "sort_order": 1}]
+        elif curriculum_id is not None and _is_stage_alias_year_level_id(int(year_level_id)):
+            stage = STAGE_GROUPS.get(int(year_level_id))
+            if stage and _is_nsw_curriculum(db, int(curriculum_id)):
+                rows = db.execute(
+                    text(
+                        """
+                        SELECT st.id, st.name, st.sort_order, y.name AS year_level_name
+                        FROM streams st
+                        JOIN year_levels y ON y.id = st.year_level_id
+                        WHERE y.curriculum_id = :curriculum_id
+                          AND (y.name = :year_name_a OR y.name = :year_name_b)
+                        ORDER BY y.sort_order, st.sort_order, st.id
+                        """
+                    ),
+                    {
+                        "curriculum_id": curriculum_id,
+                        "year_name_a": stage["year_names"][0],
+                        "year_name_b": stage["year_names"][1],
+                    },
+                ).mappings().all()
+                dedup_by_name: dict[str, dict] = {}
+                for row in rows:
+                    key = str(row["name"])
+                    existing = dedup_by_name.get(key)
+                    if not existing:
+                        dedup_by_name[key] = dict(row)
+                        continue
+                    if str(row["year_level_name"]) == str(stage["canonical_year_name"]):
+                        dedup_by_name[key] = dict(row)
+                streams = [
+                    {
+                        "id": int(row["id"]),
+                        "name": str(row["name"]),
+                        "sort_order": int(row["sort_order"]),
+                    }
+                    for row in sorted(
+                        dedup_by_name.values(),
+                        key=lambda item: (int(item["sort_order"]), int(item["id"])),
+                    )
+                ]
         elif hierarchy_ready(db):
             streams = [
                 dict(row)
@@ -603,11 +814,14 @@ def build_stream_tree(
         subtopic_mastery_values: list[float] = []
         for subtopic_row in sub_rows:
             points: list[dict] = []
+            subsubtopics: list[dict] = []
             if has_subsubtopics and has_content_points:
                 cp_rows = db.execute(
                     text(
                         """
-                        SELECT sst.name AS subsubtopic_name, cp.label
+                        SELECT sst.id AS subsubtopic_id,
+                               sst.name AS subsubtopic_name,
+                               cp.label
                         FROM subsubtopics sst
                         LEFT JOIN content_points cp ON cp.subsubtopic_id = sst.id
                         WHERE sst.subtopic_id = :subtopic_id
@@ -616,15 +830,44 @@ def build_stream_tree(
                     ),
                     {"subtopic_id": subtopic_row["id"]},
                 ).mappings().all()
+                subsubtopic_map: dict[int, dict] = {}
                 points = []
                 for row in cp_rows:
+                    subsubtopic_id = row["subsubtopic_id"]
+                    if subsubtopic_id is None:
+                        continue
+
+                    subsubtopic_name = str(row["subsubtopic_name"] or "").strip() or "N/A"
+                    node = subsubtopic_map.get(int(subsubtopic_id))
+                    if not node:
+                        node = {
+                            "id": int(subsubtopic_id),
+                            "name": subsubtopic_name,
+                            "mastery": 0.0,
+                            "content_points": [],
+                        }
+                        subsubtopic_map[int(subsubtopic_id)] = node
+
                     label = str(row["label"] or "").strip()
                     if label:
                         point = {"label": label, "mastery": 0.0}
-                        subsubtopic_name = str(row["subsubtopic_name"] or "").strip()
                         if subsubtopic_name:
                             point["subsubtopic_name"] = subsubtopic_name
                         points.append(point)
+                        node["content_points"].append({"label": label, "mastery": 0.0})
+
+                for node in subsubtopic_map.values():
+                    node_points = list(node.get("content_points") or [])
+                    if not node_points:
+                        node_points = [{"label": "N/A", "mastery": 0.0}]
+                    node_mastery = (
+                        sum(float(point.get("mastery", 0.0)) for point in node_points) / len(node_points)
+                        if node_points
+                        else 0.0
+                    )
+                    node["content_points"] = node_points
+                    node["mastery"] = node_mastery
+                    subsubtopics.append(node)
             elif has_content_points:
                 cp_rows = db.execute(
                     text(
@@ -657,6 +900,7 @@ def build_stream_tree(
                     "name": subtopic_row["name"],
                     "mastery": subtopic_mastery,
                     "content_points": points,
+                    "subsubtopics": subsubtopics,
                 }
             )
 
@@ -676,6 +920,10 @@ def build_stream_tree(
 
     context_payload = dict(context)
     context_payload["selection_kind"] = "hierarchy"
+    if str(context_payload.get("curriculum_code") or "").strip().lower() == "nsw":
+        stage = _stage_for_year_name(str(context_payload.get("year_level_name") or ""))
+        if stage:
+            context_payload["year_level_name"] = stage["label"]
     context_payload["display_label"] = display_label(
         context_payload.get("year_level_name"),
         context_payload.get("stream_name"),
