@@ -9,6 +9,27 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import PracticeView from '../PracticeView';
 
+// Test env helper, provide stable local/session storage APIs for Vitest/jsdom.
+function createStorageMock(): Storage {
+  const store: Record<string, string> = {};
+  return {
+    getItem: (key: string) => (key in store ? store[key] : null),
+    setItem: (key: string, value: string) => {
+      store[key] = String(value);
+    },
+    removeItem: (key: string) => {
+      delete store[key];
+    },
+    clear: () => {
+      Object.keys(store).forEach((key) => delete store[key]);
+    },
+    key: (index: number) => Object.keys(store)[index] ?? null,
+    get length() {
+      return Object.keys(store).length;
+    },
+  } as Storage;
+}
+
 // ---- 1. Mock child component: InputBar ----
 // The questions in these tests go through the multiple-choice branch (derivedOptions).
 // InputBar is only used for short-answer questions.
@@ -30,9 +51,19 @@ vi.mock('../InputBar', () => ({
 
 describe('PracticeView', () => {
   const originalFetch = global.fetch;
+  const originalCreateObjectURL = window.URL.createObjectURL;
+  const originalRevokeObjectURL = window.URL.revokeObjectURL;
 
   beforeEach(() => {
     vi.resetAllMocks();
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      value: createStorageMock(),
+    });
+    Object.defineProperty(window, 'sessionStorage', {
+      configurable: true,
+      value: createStorageMock(),
+    });
     // Start with a clean browser storage state
     window.sessionStorage.clear();
     window.localStorage.clear();
@@ -43,6 +74,8 @@ describe('PracticeView', () => {
 
   afterEach(() => {
     global.fetch = originalFetch as any;
+    window.URL.createObjectURL = originalCreateObjectURL;
+    window.URL.revokeObjectURL = originalRevokeObjectURL;
   });
 
   // =====================================================================
@@ -112,9 +145,10 @@ describe('PracticeView', () => {
 
     // Mock backend calls in order:
     // 1) GET /dashboard/modules
-    // 2) POST /worksheet/generate
-    // 3) POST /attempts
-    // 4) POST /practice_history
+    // 2) GET /dashboard/concepts
+    // 3) POST /worksheet/generate
+    // 4) POST /attempts
+    // 5) POST /practice_history
     const fetchMock = vi
       .fn()
       // 1. Load modules list
@@ -128,7 +162,17 @@ describe('PracticeView', () => {
           ],
         }),
       } as any)
-      // 2. Generate worksheet
+      // 2. Load module topics for printable PDF
+      // new: PracticeView now auto loads module topics for the printable PDF dropdown.
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [{ topic: 'Topic A' }],
+        }),
+      } as any)
+      // 3. Generate worksheet
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -149,7 +193,7 @@ describe('PracticeView', () => {
           ],
         }),
       } as any)
-      // 3. Submit answer to /attempts
+      // 4. Submit answer to /attempts
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -161,7 +205,7 @@ describe('PracticeView', () => {
           options: { A: '1', B: '2' },
         }),
       } as any)
-      // 4. Save practice_history
+      // 5. Save practice_history
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
@@ -182,7 +226,8 @@ describe('PracticeView', () => {
       await screen.findByText('Fractions'),
     ).toBeInTheDocument();
 
-    // Step 2: click Standard Practice to generate a worksheet (second fetch)
+    // Step 2: click Standard Practice to generate a worksheet (third fetch)
+    // This is the third fetch because topics are auto fetched as the second call.
     fireEvent.click(screen.getByText('Standard Practice'));
 
     // Question stem should appear
@@ -193,7 +238,7 @@ describe('PracticeView', () => {
     // Step 3: select option B (the correct answer)
     fireEvent.click(screen.getByText(/B\)/));
 
-    // Click "Check Answer" to trigger /attempts (third fetch)
+    // Click "Check Answer" to trigger /attempts (fourth fetch)
     fireEvent.click(screen.getByText('Check Answer'));
 
     // "Correct" feedback should appear
@@ -210,7 +255,7 @@ describe('PracticeView', () => {
     const checkResultBtn = screen.getByText(/Check Result/i);
     fireEvent.click(checkResultBtn);
 
-    // Results page should appear, and practice_history should be saved (fourth fetch)
+    // Results page should appear, and practice_history should be saved (fifth fetch)
     expect(
       await screen.findByText(/Worksheet Results/i),
     ).toBeInTheDocument();
@@ -218,9 +263,129 @@ describe('PracticeView', () => {
       screen.getByText(/Your Score/i),
     ).toBeInTheDocument();
 
-    // Verify that exactly 4 backend calls were made
+    // update: total calls now include modules + topics + worksheet + attempts + practice_history.
     await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+  });
+
+  // new feature test: user selects a topic and downloads printable PDF successfully.
+  it('loads topics for module and downloads printable PDF after selecting a topic (happy path)', async () => {
+    const addPoints = vi.fn();
+    window.localStorage.setItem('token', 'dummy-token');
+
+    // Mock browser download APIs used by blob-based PDF download flow.
+    const createObjectURLMock = vi.fn(() => 'blob:mock-pdf-url');
+    const revokeObjectURLMock = vi.fn();
+    window.URL.createObjectURL = createObjectURLMock as any;
+    window.URL.revokeObjectURL = revokeObjectURLMock as any;
+    const anchorClickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    const fetchMock = vi
+      .fn()
+      // 1. modules
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [{ module_id: 1, module_name: 'Fractions' }],
+        }),
+      } as any)
+      // 2. topics
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [
+            { topic: 'Topic A' },
+            { topic: 'Topic A' },
+            { topic: 'Topic B' },
+          ],
+        }),
+      } as any)
+      // 3. topic pdf
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: (k: string) => k.toLowerCase() === 'content-disposition' ? 'attachment; filename="topic-topic-a.pdf"' : null },
+        blob: async () => new Blob(['%PDF-1.4 mock'], { type: 'application/pdf' }),
+      } as any);
+
+    global.fetch = fetchMock as any;
+
+    render(<PracticeView addPoints={addPoints} />);
+
+    fireEvent.click(screen.getByText('Year 5'));
+    expect(await screen.findByText('Fractions')).toBeInTheDocument();
+    expect(await screen.findByText('Topic A')).toBeInTheDocument();
+
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    const downloadButton = screen.getByRole('button', { name: /Download Printable PDF/i });
+    expect(downloadButton).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: 'Topic A' } });
+    await waitFor(() => expect(downloadButton).toBeEnabled());
+
+    fireEvent.click(downloadButton);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+      expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURLMock).toHaveBeenCalledTimes(1);
+    });
+
+    anchorClickSpy.mockRestore();
+  });
+
+  // new feature test: show backend error message when topic PDF generation fails.
+  it('shows error alert when printable PDF generation fails (sad path)', async () => {
+    const addPoints = vi.fn();
+    window.localStorage.setItem('token', 'dummy-token');
+
+    const fetchMock = vi
+      .fn()
+      // 1. modules
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [{ module_id: 1, module_name: 'Fractions' }],
+        }),
+      } as any)
+      // 2. topics
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          items: [{ topic: 'Topic A' }],
+        }),
+      } as any)
+      // 3. topic pdf error
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'No questions found for this topic' }),
+      } as any);
+
+    global.fetch = fetchMock as any;
+
+    render(<PracticeView addPoints={addPoints} />);
+    fireEvent.click(screen.getByText('Year 5'));
+    expect(await screen.findByText('Fractions')).toBeInTheDocument();
+    expect(await screen.findByText('Topic A')).toBeInTheDocument();
+
+    const select = screen.getByRole('combobox') as HTMLSelectElement;
+    const downloadButton = screen.getByRole('button', { name: /Download Printable PDF/i });
+    fireEvent.change(select, { target: { value: 'Topic A' } });
+    fireEvent.click(downloadButton);
+
+    await waitFor(() => {
+      expect(window.alert).toHaveBeenCalledWith('No questions found for this topic');
     });
   });
 });

@@ -30,6 +30,8 @@ from app.models.profile import UserProfile
 from app.models.question import Question
 from app.models.practice_history import PracticeHistory
 from app.models.chat import ChatHistory
+from app.models.module import Module
+from app.models.concept import Concept
 
 
 # 5. Session-scoped: rebuild schema once for the whole test run

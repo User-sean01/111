@@ -80,8 +80,9 @@ def create_module_and_concept(db: Session) -> tuple[Module, Concept]:
 
     concept = Concept(
         module_id=module.id,
-        concept_code="NCY4.TEST",
+        concept_code=f"NCY4.TEST.{module.id}",
         topic="Test Topic",
+        learning_objective="Understand and apply the topic in simple problems.",
     )
     db.add(concept)
     db.commit()
@@ -228,19 +229,19 @@ def test_generate_worksheet_happy_path(client, db: Session):
 
     # Check core fields for all questions (do not rely on order)
     for q in questions:
-        assert "question_id" in q
+        assert "id" in q
         assert "question_text" in q
         assert "difficulty" in q
         assert 1 <= q["difficulty"] <= 4
-        assert "type" in q
+        assert "question_type" in q
         assert "concept_code" in q
         assert "topic" in q
-        assert q["concept_code"] == "NCY4.TEST"
+        assert q["concept_code"].startswith("NCY4.TEST.")
         assert q["topic"] == "Test Topic"
         assert "has_image" in q
 
     # true_false questions should have auto-filled options
-    tf_questions = [q for q in questions if q["type"] == "true_false"]
+    tf_questions = [q for q in questions if q["question_type"] == "true_false"]
     assert tf_questions  # at least one true_false question
     for q in tf_questions:
         assert q["options"] is not None
@@ -324,7 +325,7 @@ def test_generate_mixed_happy_path_with_unanswered_questions(client, db: Session
     for i in range(5):
         q = Question(
             concept_id=concept.id,
-            question_type="multiple_choice",
+            question_type="mcq",
             difficulty=1,
             question_text=f"Mixed Q{i}",
             options_json=json.dumps({"A": "1", "B": "2"}),
@@ -359,7 +360,102 @@ def test_generate_mixed_happy_path_with_unanswered_questions(client, db: Session
     for q in questions:
         assert "question_text" in q
         assert "difficulty" in q
-        assert "type" in q
+        assert "question_type" in q
         assert "concept_code" in q
         assert "topic" in q
         assert "has_image" in q
+
+# ===================================================================
+# /worksheet/topic_pdf — integration tests
+# ===================================================================
+
+def test_topic_pdf_requires_token(client):
+    """
+    calls end point without token, expect 401 and "token requried"
+    """
+    resp = client.post("/worksheet/topic_pdf", json={"module_id": 1, "topic": "Test Topic"})
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "token required"
+
+
+def test_topic_pdf_missing_fields(client, db: Session):
+    """
+    calls with token but missing module id and topic,
+    expect 400 and correct validation messages
+    """
+    _, token = create_user_and_token(db)
+
+    resp_missing_module = client.post(
+        "/worksheet/topic_pdf",
+        params={"token": token},
+        json={"topic": "Test Topic"},
+    )
+    assert resp_missing_module.status_code == 400
+    assert resp_missing_module.json()["detail"] == "module_id is required"
+
+    resp_missing_topic = client.post(
+        "/worksheet/topic_pdf",
+        params={"token": token},
+        json={"module_id": 1},
+    )
+    assert resp_missing_topic.status_code == 400
+    assert resp_missing_topic.json()["detail"] == "topic is required"
+
+
+def test_topic_pdf_success_returns_pdf_attachment(client, db: Session):
+    """
+    verify a valid request successfully returns a downloadable pdf
+    """
+    _, token = create_user_and_token(db)
+    module, concept = create_module_and_concept(db)
+    # insert sample questions
+    q1 = Question(
+        concept_id=concept.id,
+        question_type="mcq",
+        difficulty=1,
+        question_text="What is 2 + 2?",
+        options_json=json.dumps({"A": "3", "B": "4"}),
+        correct_answer="B",
+    )
+    q2 = Question(
+        concept_id=concept.id,
+        question_type="short_answer",
+        difficulty=2,
+        question_text="Write 10 in words.",
+        options_json=None,
+        correct_answer="ten",
+    )
+    #save questions in database
+    db.add_all([q1, q2])
+    db.commit()
+    # generate topic pdf
+    resp = client.post(
+        "/worksheet/topic_pdf",
+        params={"token": token},
+        json={"module_id": module.id, "topic": concept.topic},
+    )
+    # ensure request succeed
+    assert resp.status_code == 200
+
+    # response must be a pdf
+    assert resp.headers.get("content-type", "").startswith("application/pdf")
+    assert "attachment;" in (resp.headers.get("content-disposition", "").lower())
+    assert b"%PDF" in resp.content[:8]
+    assert len(resp.content) > 100
+
+
+def test_topic_pdf_no_questions_for_topic_404(client, db: Session):
+    """
+    calls with valid module but nonexistent topic.
+    expect 404 and error message
+    """
+    _, token = create_user_and_token(db)
+    module, _ = create_module_and_concept(db)
+
+    resp = client.post(
+        "/worksheet/topic_pdf",
+        params={"token": token},
+        json={"module_id": module.id, "topic": "Non-Existent Topic"},
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "No questions found for this topic"

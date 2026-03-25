@@ -17,6 +17,7 @@ Flask
 Flask-Cors
 google-generativeai
 Pillow
+reportlab==4.2.5
 
 # langgraph & langchain eco (optional for chat workflow)
 langgraph==0.2.45

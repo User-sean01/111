@@ -1,0 +1,47 @@
+{
+  "content_point_file_count": 18,
+  "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-extension-2-11-12-2024/content",
+  "current_version": "v1",
+  "display_name": "Mathematics Extension 2 11–12 (2024)",
+  "edition_slug": "mathematics-extension-2-11-12-2024",
+  "family_key": "mathematics_extension_2_11_12",
+  "focus_area_count": 5,
+  "publication_year": "2024",
+  "remote_last_modified": "2026-02-20T05:28:16.1297184Z",
+  "scope_folders": {
+    "n12": "year12"
+  },
+  "scraped_at": "2026-03-24T12:58:00.398801Z",
+  "slug": "mathematics-extension-2-11-12-2024",
+  "source_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-extension-2-11-12-2024",
+  "stream_folders_by_scope": {
+    "year12": [
+      "mathematics_extension2"
+    ]
+  },
+  "summaries": [
+    {
+      "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-extension-2-11-12-2024/content",
+      "focus_areas": 5,
+      "missing_point_lists": 0,
+      "scope_key": "n12",
+      "written_markdown_files": 18
+    }
+  ],
+  "syllabus_codename": "mathematics_extension_2_11_12_2024",
+  "versions": [
+    {
+      "content_point_file_count": 18,
+      "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-extension-2-11-12-2024/content",
+      "display_name": "Mathematics Extension 2 11–12 (2024)",
+      "edition_slug": "mathematics-extension-2-11-12-2024",
+      "focus_area_count": 5,
+      "remote_last_modified": "2026-02-20T05:28:16.1297184Z",
+      "scraped_at": "2026-03-24T12:58:00.398801Z",
+      "snapshot_path": "families/mathematics_extension_2_11_12/editions/mathematics-extension-2-11-12-2024/versions/v1",
+      "source_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-extension-2-11-12-2024",
+      "syllabus_codename": "mathematics_extension_2_11_12_2024",
+      "version": "v1"
+    }
+  ]
+}

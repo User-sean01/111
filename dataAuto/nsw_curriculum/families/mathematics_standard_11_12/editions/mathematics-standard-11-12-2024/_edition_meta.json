@@ -1,0 +1,59 @@
+{
+  "content_point_file_count": 53,
+  "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024/content",
+  "current_version": "v1",
+  "display_name": "Mathematics Standard 11–12 (2024)",
+  "edition_slug": "mathematics-standard-11-12-2024",
+  "family_key": "mathematics_standard_11_12",
+  "focus_area_count": 25,
+  "publication_year": "2024",
+  "remote_last_modified": "2026-02-20T05:28:16.2278541Z",
+  "scope_folders": {
+    "n11": "year11",
+    "n12": "year12"
+  },
+  "scraped_at": "2026-03-24T12:57:45.419459Z",
+  "slug": "mathematics-standard-11-12-2024",
+  "source_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024",
+  "stream_folders_by_scope": {
+    "year11": [
+      "mathematics_standard"
+    ],
+    "year12": [
+      "mathematics_standard1",
+      "mathematics_standard2"
+    ]
+  },
+  "summaries": [
+    {
+      "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024/content",
+      "focus_areas": 8,
+      "missing_point_lists": 0,
+      "scope_key": "n11",
+      "written_markdown_files": 21
+    },
+    {
+      "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024/content",
+      "focus_areas": 17,
+      "missing_point_lists": 0,
+      "scope_key": "n12",
+      "written_markdown_files": 32
+    }
+  ],
+  "syllabus_codename": "mathematics_standard_11_12_2024",
+  "versions": [
+    {
+      "content_point_file_count": 53,
+      "content_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024/content",
+      "display_name": "Mathematics Standard 11–12 (2024)",
+      "edition_slug": "mathematics-standard-11-12-2024",
+      "focus_area_count": 25,
+      "remote_last_modified": "2026-02-20T05:28:16.2278541Z",
+      "scraped_at": "2026-03-24T12:57:45.419459Z",
+      "snapshot_path": "families/mathematics_standard_11_12/editions/mathematics-standard-11-12-2024/versions/v1",
+      "source_url": "https://curriculum.nsw.edu.au/learning-areas/mathematics/mathematics-standard-11-12-2024",
+      "syllabus_codename": "mathematics_standard_11_12_2024",
+      "version": "v1"
+    }
+  ]
+}

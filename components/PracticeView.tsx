@@ -45,15 +45,49 @@ interface Module {
   // If there are any other fields, they can also be added
 }
 
+// Used for the dropdown choices (curriculum, year level, stream).
+interface SyllabusOption {
+  id: number;
+  name: string;
+  code?: string;
+}
+
+// Used for the topic list after a stream is selected.
+interface TopicOption {
+  id: number;
+  name: string;
+}
+
 const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTick, onDiscussQuestion, isActive }) => {
   // Key Change 1: Initialize the year state using the passed-up userYear
   const [year, setYear] = useState<number | null>((userYear as any) != null && !isNaN(Number(userYear)) ? Number(userYear) : null);
   // Manual grade overwriting: Once a user manually selects a grade through the interface, it will no longer be forcibly overwritten by the profile grade
   const [manualYearOverride, setManualYearOverride] = useState<boolean>(false);
   const [curriculum, setCurriculum] = useState<'AC' | 'NC'>('AC');
+  // Added hierarchy selector state so Practice can branch by curriculum:
+  // AC/NC -> legacy module flow, NSW -> stage/year + stream + topic actions.
+  const [selectorCurricula, setSelectorCurricula] = useState<SyllabusOption[]>([]);
+  const [selectorYearLevels, setSelectorYearLevels] = useState<SyllabusOption[]>([]);
+  const [selectorStreams, setSelectorStreams] = useState<SyllabusOption[]>([]);
+  const [selectorTopics, setSelectorTopics] = useState<TopicOption[]>([]);
+  const [selectorCurriculumId, setSelectorCurriculumId] = useState<number | null>(null);
+  const [selectorYearLevelId, setSelectorYearLevelId] = useState<number | null>(null);
+  const [selectorStreamId, setSelectorStreamId] = useState<number | null>(null);
+  const [selectorTopicId, setSelectorTopicId] = useState<number | null>(null);
+  const [selectorLoading, setSelectorLoading] = useState<boolean>(false);
+  const [selectorError, setSelectorError] = useState<string | null>(null);
+  const [topicPdfDownloading, setTopicPdfDownloading] = useState<boolean>(false);
+  const [showCurriculumSelector, setShowCurriculumSelector] = useState<boolean>(false);
   // Use Module[] instead of any[]
   const [modules, setModules] = useState<Module[]>([]);
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  // store topics per module, selected topic, and loading/downloading UI state for printable worksheets.
+  const [topicsByModuleId, setTopicsByModuleId] = useState<Record<number, string[]>>({});
+  const [selectedTopicByModuleId, setSelectedTopicByModuleId] = useState<Record<number, string>>({});
+  const [topicsLoadingByModuleId, setTopicsLoadingByModuleId] = useState<Record<number, boolean>>({});
+  const [pdfDownloadingModuleId, setPdfDownloadingModuleId] = useState<number | null>(null);
+  // prevent duplicate topic fetch calls when multiple renders happen quickly.
+  const topicsFetchInFlightRef = useRef<Set<number>>(new Set());
   
   // The relevant status of Worksheet
   const [worksheet, setWorksheet] = useState<WorksheetQuestion[]>([]);
@@ -156,6 +190,140 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
     };
   }, [token]);
 
+  // Turns text like "Year 7" into number 7
+  function parseYearFromLabel(label: string | undefined): number | null {
+    if (!label) return null;
+    const m = String(label).match(/(\d{1,2})/);
+    if (!m) return null;
+    const y = Number(m[1]);
+    return Number.isFinite(y) ? y : null;
+  }
+
+  // Gets dropdown data from the backend.
+  // No params = curricula, curriculum only = year levels, + year level = streams.
+  async function fetchSyllabusOptions(params?: { curriculum_id?: number; year_level_id?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.curriculum_id != null) qs.set('curriculum_id', String(params.curriculum_id));
+    if (params?.year_level_id != null) qs.set('year_level_id', String(params.year_level_id));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(`${API_BASE}/syllabus/options${suffix}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!res.ok) throw new Error('Failed to load syllabus options');
+    return res.json();
+  }
+
+  // Load the list of curricula (for example AC, NC, NSW).
+  async function loadSelectorCurricula() {
+    if (isGuest || !token) return;
+    setSelectorLoading(true);
+    setSelectorError(null);
+    try {
+      const data = await fetchSyllabusOptions();
+      const curricula = Array.isArray(data?.curricula) ? data.curricula : [];
+      setSelectorCurricula(curricula);
+    } catch (e) {
+      setSelectorCurricula([]);
+      setSelectorError('Failed to load curricula.');
+    } finally {
+      setSelectorLoading(false);
+    }
+  }
+
+  // When curriculum changes, clear lower selections and load year levels.
+  async function onSelectorCurriculumChange(curriculumId: number) {
+    setSelectorCurriculumId(curriculumId);
+    setSelectorYearLevelId(null);
+    setSelectorStreamId(null);
+    setSelectorTopicId(null);
+    setSelectorYearLevels([]);
+    setSelectorStreams([]);
+    setSelectorTopics([]);
+    setSelectorError(null);
+    try {
+      const data = await fetchSyllabusOptions({ curriculum_id: curriculumId });
+      setSelectorYearLevels(Array.isArray(data?.year_levels) ? data.year_levels : []);
+    } catch {
+      setSelectorError('Failed to load year levels.');
+      setSelectorYearLevels([]);
+    }
+  }
+
+  // When year level changes, clear lower selections and load streams.
+  async function onSelectorYearLevelChange(yearLevelId: number) {
+    setSelectorYearLevelId(yearLevelId);
+    setSelectorStreamId(null);
+    setSelectorTopicId(null);
+    setSelectorStreams([]);
+    setSelectorTopics([]);
+    setSelectorError(null);
+    try {
+      const data = await fetchSyllabusOptions({
+        curriculum_id: selectorCurriculumId ?? undefined,
+        year_level_id: yearLevelId
+      });
+      setSelectorStreams(Array.isArray(data?.streams) ? data.streams : []);
+    } catch {
+      setSelectorError('Failed to load streams.');
+      setSelectorStreams([]);
+    }
+  }
+
+  // When stream changes, load topics for that stream.
+  async function onSelectorStreamChange(streamId: number) {
+    setSelectorStreamId(streamId);
+    setSelectorTopicId(null);
+    setSelectorTopics([]);
+    setSelectorError(null);
+    try {
+      const res = await fetch(`${API_BASE}/syllabus/stream-tree?stream_id=${streamId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error('Failed to load topics');
+      const data = await res.json();
+      const topics = Array.isArray(data?.topics) ? data.topics : [];
+      const options: TopicOption[] = topics.map((t: any) => ({
+        id: Number(t?.id),
+        name: String(t?.name ?? '').trim()
+      })).filter((t: TopicOption) => !!t.id && !!t.name);
+      setSelectorTopics(options);
+    } catch {
+      setSelectorError('Failed to load topics.');
+      setSelectorTopics([]);
+    }
+  }
+
+  // Read selected curriculum code so we know which flow to use.
+  // AC/NC use old flow. Others (like NSW) use new hierarchy flow.
+  const selectedCurriculum = selectorCurricula.find((c) => c.id === selectorCurriculumId) || null;
+  const selectedCurriculumCode = String(selectedCurriculum?.code || '').toUpperCase();
+  const isLegacyCurriculumSelected = selectedCurriculumCode === 'AC' || selectedCurriculumCode === 'NC';
+
+  // Open curriculum selector.
+  // Only fetch curricula if we do not have them yet.
+  function openCurriculumSelector() {
+    setShowCurriculumSelector(true);
+    setSelectorError(null);
+    if (selectorCurricula.length === 0) {
+      void loadSelectorCurricula();
+    }
+  }
+
+  // AC/NC only:
+  // get year number from label, set curriculum, then load modules for that year.
+  async function selectLegacyYearFromCurriculum(yearLevelId: number) {
+    const selectedYear = selectorYearLevels.find((y) => y.id === yearLevelId);
+    const parsedYear = parseYearFromLabel(selectedYear?.name);
+    if (!parsedYear) {
+      alert('Please select a valid year level.');
+      return;
+    }
+    if (!isLegacyCurriculumSelected) return;
+    setCurriculum(selectedCurriculumCode as 'AC' | 'NC');
+    setShowCurriculumSelector(false);
+    await loadModules(parsedYear);
+  }
+
   // When the Practice view is "open/activated", if it is not manually overwritten and there is a user grade, it is forced to align with the profile grade
   useEffect(() => {
     if (!isActive) return;
@@ -196,6 +364,9 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
         setManualYearOverride(false);
         setYear(null);
         setModules([]);
+        setTopicsByModuleId({});
+        setSelectedTopicByModuleId({});
+        setTopicsLoadingByModuleId({});
         setWorksheet([]);
         setShowResults(false);
       }
@@ -203,12 +374,25 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
     }
   }, [token, userYear]); // Run when the token or the userYear from the App changes
 
+  // Load curriculum list only when needed:
+  // - user is logged in
+  // - and either selector is open, or no year is selected yet
+  useEffect(() => {
+    if (!token) return;
+    if (!showCurriculumSelector && year !== null) return;
+    void loadSelectorCurricula();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, year, showCurriculumSelector]);
+
   // Load the modules for the specified grade
   async function loadModules(selectedYear: number, source: 'manual' | 'profile' | 'restore' = 'manual') {
     setYear(selectedYear);
     if (source === 'manual') setManualYearOverride(true);
     if (source === 'profile') setManualYearOverride(false);
     setModules([]);
+    setTopicsByModuleId({});
+    setSelectedTopicByModuleId({});
+    setTopicsLoadingByModuleId({});
     setWorksheet([]);
     setCurrentQuestionIndex(0);
     setAnsweredQuestions(new Set());
@@ -229,6 +413,175 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
       if (data.ok) setModules(data.items || []);
     } catch (err) {
       console.error('Failed to load modules:', err);
+    }
+  }
+  // load available topics for a specific module
+  async function loadTopicsForModule(moduleId: number) {
+    if (isGuest || !token) return;
+    if (topicsByModuleId[moduleId] && topicsByModuleId[moduleId].length > 0) return;
+    if (topicsLoadingByModuleId[moduleId]) return;
+    if (topicsFetchInFlightRef.current.has(moduleId)) return;
+
+    topicsFetchInFlightRef.current.add(moduleId);
+    setTopicsLoadingByModuleId(prev => ({ ...prev, [moduleId]: true }));
+    try {
+      const res = await fetch(`${API_BASE}/dashboard/concepts?module_id=${moduleId}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) {
+        throw new Error(`Failed to load topics for module ${moduleId}`);
+      }
+      const data = await res.json();
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const deduped: string[] = Array.from(
+        new Set<string>(
+          items
+            .map((it: any) => String(it?.topic ?? '').trim())
+            .filter((t: string) => t.length > 0)
+        )
+      ).sort((a, b) => a.localeCompare(b));
+      setTopicsByModuleId(prev => ({ ...prev, [moduleId]: deduped }));
+    } catch (e) {
+      console.error('Failed to load module topics:', e);
+      setTopicsByModuleId(prev => ({ ...prev, [moduleId]: [] }));
+    } finally {
+      setTopicsLoadingByModuleId(prev => ({ ...prev, [moduleId]: false }));
+      topicsFetchInFlightRef.current.delete(moduleId);
+    }
+  }
+  // Preload topics for visible modules
+  useEffect(() => {
+    if (isGuest || !token) return;
+    if (worksheet.length > 0) return;
+    modules.forEach((m) => {
+      if (!topicsByModuleId[m.module_id] && !topicsLoadingByModuleId[m.module_id]) {
+        void loadTopicsForModule(m.module_id);
+      }
+    });
+  }, [isGuest, token, modules, worksheet.length, topicsByModuleId, topicsLoadingByModuleId]);
+
+  // Download PDF using selected curriculum -> year level -> stream -> topic
+  // This is used for the new syllabus hierarchy flow
+  async function downloadTopicPdfFromSelector(topicIdArg?: number, topicNameArg?: string) {
+    if (isGuest) {
+      alert('Please login to practice');
+      return;
+    }
+    const resolvedTopicId = topicIdArg ?? selectorTopicId;
+    const resolvedTopicName = topicNameArg || selectorTopics.find((t) => t.id === resolvedTopicId)?.name || 'topic';
+    if (!selectorCurriculumId || !selectorYearLevelId || !selectorStreamId || !resolvedTopicId) {
+      alert('Please select a topic first.');
+      return;
+    }
+
+    setTopicPdfDownloading(true);
+    try {
+      const res = await fetch(`${API_BASE}/worksheet/topic_pdf`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          curriculum_id: selectorCurriculumId,
+          // Year level can be a stage style value (for example Stage 4).
+          // Backend handles matching this to the selected topic correctly.
+          year_level_id: selectorYearLevelId,
+          stream_id: selectorStreamId,
+          topic_id: resolvedTopicId,
+          topic: resolvedTopicName
+        })
+      });
+
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d?.detail || 'Failed to generate printable PDF.');
+        return;
+      }
+
+      // Create a file from response and trigger browser download.
+      const blob = await res.blob();
+      const contentDisposition = res.headers.get('Content-Disposition') || '';
+      const filenameFromHeader = contentDisposition.match(/filename=\"?([^\"]+)\"?/i)?.[1];
+      const fallbackSlug = resolvedTopicName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'topic';
+      const fallbackName = `topic-${fallbackSlug}.pdf`;
+      const filename = filenameFromHeader || fallbackName;
+
+      const objectUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      console.error('Failed to download topic PDF:', err);
+      alert('Failed to download printable PDF.');
+    } finally {
+      setTopicPdfDownloading(false);
+    }
+  }
+
+  // Legacy PDF download for AC/NC module based practice.
+  // This keeps the old 001 question bank flow working.
+  async function downloadTopicPdfLegacy(moduleId: number, moduleName: string) {
+    if (isGuest) {
+      alert('Please login to practice');
+      return;
+    }
+    const selectedTopic = String(selectedTopicByModuleId[moduleId] || '').trim();
+    if (!selectedTopic) {
+      alert('Please select a topic first.');
+      return;
+    }
+
+    setPdfDownloadingModuleId(moduleId);
+    try {
+      const res = await fetch(`${API_BASE}/worksheet/topic_pdf`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({
+          module_id: moduleId,
+          topic: selectedTopic
+        })
+      });
+
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        alert(d?.detail || 'Failed to generate printable PDF.');
+        return;
+      }
+
+      const blob = await res.blob();
+      const contentDisposition = res.headers.get('Content-Disposition') || '';
+      const filenameFromHeader = contentDisposition.match(/filename=\"?([^\"]+)\"?/i)?.[1];
+      const fallbackSlug = selectedTopic
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '') || 'topic';
+      const fallbackName = `${moduleName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'module'}-topic-${fallbackSlug}.pdf`;
+      const filename = filenameFromHeader || fallbackName;
+
+      const objectUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objectUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(objectUrl);
+    } catch (err) {
+      console.error('Failed to download topic PDF:', err);
+      alert('Failed to download printable PDF.');
+    } finally {
+      setPdfDownloadingModuleId(null);
     }
   }
 
@@ -733,7 +1086,7 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
                       imageMimeType = blob.type;
                       const reader = new FileReader();
                       imageBase64 = await new Promise((resolve, reject) => {
-                        reader.onloadend = () => resolve((reader.result as string).split(',')[1]);
+                        reader.onload = () => resolve(reader.result as string);
                         reader.onerror = reject;
                         reader.readAsDataURL(blob);
                       });
@@ -850,14 +1203,13 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
             <button
               onClick={() => {
                 setManualYearOverride(true);
-                setYear(null);
-                setModules([]);
                 setWorksheet([]);
                 setShowResults(false);
+                openCurriculumSelector();
               }}
               className="px-6 py-3 bg-gray-500 text-white rounded-lg hover:bg-gray-600 transition font-semibold shadow-md"
             >
-              Change Year/Module
+              Change Curriculum
             </button>
           </div>
         </div>
@@ -871,38 +1223,169 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
       <div className="max-w-4xl mx-auto bg-white p-6 rounded-2xl shadow-lg">
         <h1 className="text-3xl font-bold text-blue-600 mb-6">Practice Worksheet</h1>
 
-        {/* Grade selection */}
-        {!year && (
+        {/* Show curriculum selector at first load, or when user clicks "Change Curriculum". */}
+        {(showCurriculumSelector || !year) && (
           <div className="mb-6">
-            <h2 className="text-xl font-semibold mb-3">Select Your Year</h2>
-            <div className="grid grid-cols-2 gap-4">
-              {[4, 5, 6, 7].map(g => (
-              <button
-                key={g}
-                onClick={() => loadModules(g)}
-                  className="px-4 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition font-semibold"
-              >
-                Year {g}
-              </button>
-            ))}
-          </div>
+            <h2 className="text-xl font-semibold mb-3">Select Curriculum Context</h2>
+            <p className="text-sm text-gray-600 mb-4">
+              Choose curriculum first, then continue by year level. AC/NC goes straight to module practice. NSW continues to stream and topic actions.
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+              {selectorCurricula.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => { void onSelectorCurriculumChange(c.id); }}
+                  className={`px-3 py-2 rounded-lg text-sm font-semibold border transition ${
+                    selectorCurriculumId === c.id
+                      ? 'bg-blue-600 text-white border-blue-600'
+                      : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  {c.name}{c.code ? ` (${c.code})` : ''}
+                </button>
+              ))}
+            </div>
+
+            {selectorError && (
+              <p className="mt-3 text-sm text-red-600">{selectorError}</p>
+            )}
+
+            {/* Legacy path (AC/NC): pick year level and go straight to module list. */}
+            {!!selectorCurriculumId && isLegacyCurriculumSelected && (
+              <div className="mt-4">
+                <p className="text-sm font-medium text-gray-700 mb-2">Select Year Level</p>
+                <div className="flex flex-wrap gap-2">
+                  {selectorYearLevels.map((y) => (
+                    <button
+                      key={y.id}
+                      onClick={() => { void selectLegacyYearFromCurriculum(y.id); }}
+                      className="px-3 py-2 rounded-lg bg-blue-500 text-white text-sm font-semibold hover:bg-blue-600 transition"
+                    >
+                      {y.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* New hierarchy path (for example NSW): year level -> stream -> topic. */}
+            {!!selectorCurriculumId && !isLegacyCurriculumSelected && (
+              <div className="mt-4 space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <select
+                    value={selectorYearLevelId ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!v) {
+                        setSelectorYearLevelId(null);
+                        setSelectorStreamId(null);
+                        setSelectorTopicId(null);
+                        setSelectorStreams([]);
+                        setSelectorTopics([]);
+                        return;
+                      }
+                      void onSelectorYearLevelChange(Number(v));
+                    }}
+                    disabled={!selectorCurriculumId}
+                    className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-800 disabled:bg-gray-100"
+                  >
+                    <option value="">Select year level</option>
+                    {selectorYearLevels.map((y) => (
+                      <option key={y.id} value={y.id}>{y.name}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={selectorStreamId ?? ''}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!v) {
+                        setSelectorStreamId(null);
+                        setSelectorTopicId(null);
+                        setSelectorTopics([]);
+                        return;
+                      }
+                      void onSelectorStreamChange(Number(v));
+                    }}
+                    disabled={!selectorYearLevelId}
+                    className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-800 disabled:bg-gray-100"
+                  >
+                    <option value="">Select stream</option>
+                    {selectorStreams.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Only show topics after a stream is selected. */}
+                {!!selectorStreamId && (
+                  <div className="space-y-3">
+                    {selectorTopics.length === 0 ? (
+                      <p className="text-sm text-gray-500">No topics available in this stream yet.</p>
+                    ) : (
+                      selectorTopics.map((t) => (
+                        <div key={t.id} className="p-3 bg-gray-100 rounded-lg">
+                          <p className="font-semibold text-gray-800 mb-2">{t.name}</p>
+                          <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                            {/* Placeholder until NSW topic question bank is connected. */}
+                            <button
+                              onClick={() => alert('Standard Practice for NSW topics will be enabled after topic question bank is connected.')}
+                              className="px-3 py-2 rounded-lg bg-green-500 text-white text-sm font-semibold hover:bg-green-600 transition"
+                            >
+                              Standard Practice
+                            </button>
+                            {/* Placeholder until NSW topic question bank is connected. */}
+                            <button
+                              onClick={() => alert('Personalized Review for NSW topics will be enabled after topic question bank is connected.')}
+                              className="px-3 py-2 rounded-lg bg-purple-500 text-white text-sm font-semibold hover:bg-purple-600 transition"
+                            >
+                              Personalized Review
+                            </button>
+                            {/* PDF is already supported for selected topic even without question bank. */}
+                            <button
+                              onClick={() => { void downloadTopicPdfFromSelector(t.id, t.name); }}
+                              disabled={topicPdfDownloading}
+                              className="px-3 py-2 rounded-lg bg-indigo-600 text-white text-sm font-semibold hover:bg-indigo-700 transition disabled:bg-gray-300"
+                            >
+                              {topicPdfDownloading ? 'Downloading...' : 'Download Paper'}
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* "Cancel" is shown only when selector is opened on top of an existing year view. */}
+            {showCurriculumSelector && year !== null && (
+              <div className="mt-4">
+                <button
+                  onClick={() => setShowCurriculumSelector(false)}
+                  className="px-3 py-2 rounded-lg border border-gray-300 text-sm text-gray-600 hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Module selection */}
-        {year && worksheet.length === 0 && (
+        {/* Legacy module list view (shown after AC/NC year is selected). */}
+        {year && worksheet.length === 0 && !showCurriculumSelector && (
           <div className="mb-6">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-xl font-semibold">Select a Module (Year {year})</h2>
               <button
                 onClick={() => {
                   setManualYearOverride(true);
-                  setYear(null);
-                  setModules([]);
+                  openCurriculumSelector();
                 }}
                 className="text-sm text-gray-500 hover:text-gray-700"
               >
-                Change Year
+                Change Curriculum
               </button>
         </div>
             <div className="space-y-4">
@@ -922,6 +1405,30 @@ const PracticeView: React.FC<PracticeViewProps> = ({ addPoints, userYear, syncTi
             >
                       Personalized Review
             </button>
+                  </div>
+                  {/* Topic dropdown + PDF button for legacy module-based flow. */}
+                  <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <select
+                      value={selectedTopicByModuleId[m.module_id] || ''}
+                      onFocus={() => { void loadTopicsForModule(m.module_id); }}
+                      onChange={(e) => setSelectedTopicByModuleId(prev => ({ ...prev, [m.module_id]: e.target.value }))}
+                      disabled={isGuest || !!topicsLoadingByModuleId[m.module_id]}
+                      className="md:col-span-2 px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-800 disabled:bg-gray-100 disabled:text-gray-400"
+                    >
+                      <option value="">
+                        {topicsLoadingByModuleId[m.module_id] ? 'Loading topics...' : 'Select topic for printable PDF'}
+                      </option>
+                      {(topicsByModuleId[m.module_id] || []).map((topic) => (
+                        <option key={topic} value={topic}>{topic}</option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => { void downloadTopicPdfLegacy(m.module_id, m.module_name); }}
+                      disabled={isGuest || !!topicsLoadingByModuleId[m.module_id] || !selectedTopicByModuleId[m.module_id] || pdfDownloadingModuleId === m.module_id}
+                      className="px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-semibold shadow-sm hover:shadow-md disabled:bg-gray-300 disabled:cursor-not-allowed"
+                    >
+                      {pdfDownloadingModuleId === m.module_id ? 'Downloading...' : 'Download Printable PDF'}
+                    </button>
                   </div>
                 </div>
               ))}
