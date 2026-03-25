@@ -11,6 +11,32 @@ const average = (values: number[]) => {
   return values.reduce((sum, value) => sum + value, 0) / values.length;
 };
 
+// Get color based on mastery level
+const getMasteryColor = (ratio: number): { fill: string; stroke: string; text: string; bg: string } => {
+  const pct = clamp01(ratio) * 100;
+  if (pct === 0) {
+    return { fill: "#e2e8f0", stroke: "#cbd5e1", text: "text-slate-500", bg: "bg-slate-100" };
+  } else if (pct < 30) {
+    return { fill: "#fca5a5", stroke: "#f87171", text: "text-red-600", bg: "bg-red-50" };
+  } else if (pct < 60) {
+    return { fill: "#fcd34d", stroke: "#f59e0b", text: "text-amber-600", bg: "bg-amber-50" };
+  } else if (pct < 80) {
+    return { fill: "#38bdf8", stroke: "#0ea5e9", text: "text-sky-600", bg: "bg-sky-50" };
+  } else {
+    return { fill: "#4ade80", stroke: "#22c55e", text: "text-green-600", bg: "bg-green-50" };
+  }
+};
+
+// Get mastery status label
+const getMasteryStatus = (ratio: number): string => {
+  const pct = clamp01(ratio) * 100;
+  if (pct === 0) return "Not Started";
+  if (pct < 30) return "Beginning";
+  if (pct < 60) return "Developing";
+  if (pct < 80) return "Progressing";
+  return "Mastered";
+};
+
 type BubbleProps = {
   size?: number;
   ratio?: number;
@@ -32,15 +58,16 @@ function Bubble({
   const pct = Math.round(clamp01(ratio) * 100);
   const fillHeight = clamp01(ratio) * size;
   const y = size - fillHeight;
-  const clipId = `clip-${label ?? "x"}`;
+  const clipId = `clip-${label ?? "x"}-${Math.random().toString(36).substr(2, 9)}`;
+  const colors = getMasteryColor(ratio);
 
   return (
     <motion.button
       whileHover={{ scale: 1.04 }}
       whileTap={{ scale: 0.98 }}
       onClick={onClick}
-      className={`relative inline-flex items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-400 ${className}`}
-      style={{ width: size, height: size }}
+      className={`relative inline-flex flex-col items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-sky-400 ${className}`}
+      style={{ width: size, height: size + 24 }}
       aria-label={label ?? `bubble ${pct}%`}
     >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="drop-shadow-md">
@@ -55,22 +82,45 @@ function Bubble({
         <clipPath id={clipId}>
           <circle cx={r} cy={r} r={r - 2} />
         </clipPath>
-        <circle cx={r} cy={r} r={r - 2} fill="#f0f9ff" clipPath={`url(#${clipId})`} />
+        <circle cx={r} cy={r} r={r - 2} fill="#f8fafc" clipPath={`url(#${clipId})`} />
         <rect
           x={0}
           y={y}
           width={size}
           height={fillHeight}
-          fill="#38bdf8"
+          fill={colors.fill}
           clipPath={`url(#${clipId})`}
         />
-        <circle cx={r} cy={r} r={r - 2} fill="transparent" stroke="#93c5fd" strokeWidth="3" />
+        <circle cx={r} cy={r} r={r - 2} fill="transparent" stroke={colors.stroke} strokeWidth="3" />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <div className="text-xl font-semibold text-sky-700 drop-shadow-sm">{pct}%</div>
-        {subLabel && <div className="mt-1 text-sm text-slate-600">{subLabel}</div>}
+      <div className="absolute flex flex-col items-center justify-center" style={{ top: 0, width: size, height: size }}>
+        <div className={`text-xl font-semibold drop-shadow-sm ${colors.text}`}>{pct}%</div>
       </div>
+      {subLabel && (
+        <div className="mt-1 text-xs text-center text-slate-700 font-medium max-w-[140px] truncate" title={subLabel}>
+          {subLabel}
+        </div>
+      )}
     </motion.button>
+  );
+}
+
+// Mastery progress bar for content points
+function MasteryBar({ ratio, size = "md" }: { ratio: number; size?: "sm" | "md" }) {
+  const pct = Math.round(clamp01(ratio) * 100);
+  const colors = getMasteryColor(ratio);
+  const height = size === "sm" ? "h-1.5" : "h-2";
+
+  return (
+    <div className="flex items-center gap-2">
+      <div className={`flex-1 ${height} bg-slate-200 rounded-full overflow-hidden`}>
+        <div
+          className={`${height} rounded-full transition-all duration-300`}
+          style={{ width: `${pct}%`, backgroundColor: colors.fill }}
+        />
+      </div>
+      <span className={`text-xs font-medium ${colors.text} min-w-[36px] text-right`}>{pct}%</span>
+    </div>
   );
 }
 
@@ -307,12 +357,22 @@ const SyllabusOverview: React.FC = () => {
   }, [token]);
 
   useEffect(() => {
-    function onUpdated() {
+    function onSettingsUpdated() {
       setActivePath([]);
       void loadTree();
     }
-    window.addEventListener("syllabus-settings-updated", onUpdated as any);
-    return () => window.removeEventListener("syllabus-settings-updated", onUpdated as any);
+    function onDataUpdated() {
+      // Refresh mastery data without resetting navigation
+      void loadTree();
+    }
+    window.addEventListener("syllabus-settings-updated", onSettingsUpdated as any);
+    window.addEventListener("learning-data-updated", onDataUpdated as any);
+    window.addEventListener("practice-history-updated", onDataUpdated as any);
+    return () => {
+      window.removeEventListener("syllabus-settings-updated", onSettingsUpdated as any);
+      window.removeEventListener("learning-data-updated", onDataUpdated as any);
+      window.removeEventListener("practice-history-updated", onDataUpdated as any);
+    };
   }, [token]);
 
   const rootNodes = useMemo(() => buildDisplayTree(tree?.topics || []), [tree]);
@@ -345,6 +405,18 @@ const SyllabusOverview: React.FC = () => {
     setActivePath((prev) => prev.slice(0, -1));
   };
 
+  // Calculate overall mastery for the current view (must be before any conditional returns)
+  const overallMastery = useMemo(() => {
+    if (rootNodes.length === 0) return 0;
+    return average(rootNodes.map((node) => node.mastery));
+  }, [rootNodes]);
+
+  // Determine if we're at root level (showing strands)
+  const isAtRoot = activePath.length === 0;
+  const levelLabel = isAtRoot ? "Strands" : (
+    activePath.length === 1 ? "Topics" : "Subtopics"
+  );
+
   if (!token) return <p className="text-sm text-slate-500">Please login to view syllabus overview.</p>;
   if (loading) return <p className="text-sm text-slate-500">Loading syllabus...</p>;
   if (error) return <p className="text-sm text-red-600">{error}</p>;
@@ -358,19 +430,35 @@ const SyllabusOverview: React.FC = () => {
 
   return (
     <div className="w-full text-slate-800">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-6">
-        <h1 className="text-2xl font-bold tracking-tight md:text-3xl">{title}</h1>
+      <header className="mx-auto flex max-w-6xl items-center justify-between px-4 py-4">
+        <div className="flex-1">
+          <h1 className="text-xl font-bold tracking-tight md:text-2xl">{title}</h1>
+          {isAtRoot && (
+            <div className="mt-2 flex items-center gap-3">
+              <span className="text-sm text-slate-500">Overall Progress:</span>
+              <div className="w-32">
+                <MasteryBar ratio={overallMastery} size="sm" />
+              </div>
+              <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${getMasteryColor(overallMastery).bg} ${getMasteryColor(overallMastery).text}`}>
+                {getMasteryStatus(overallMastery)}
+              </span>
+            </div>
+          )}
+        </div>
         {activePath.length > 0 && (
           <button
             onClick={handleReturn}
-            className="rounded-xl bg-slate-200 px-3 py-2 font-medium shadow hover:shadow-md active:scale-95"
+            className="rounded-xl bg-slate-200 px-3 py-2 font-medium shadow hover:shadow-md active:scale-95 flex items-center gap-1"
           >
-            Return
+            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+            </svg>
+            Back
           </button>
         )}
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pb-12">
+      <main className="mx-auto max-w-6xl px-4 pb-8">
         <AnimatePresence mode="wait">
           {!showContentCard ? (
             <motion.section
@@ -380,15 +468,62 @@ const SyllabusOverview: React.FC = () => {
               exit={{ opacity: 0, y: -10 }}
             >
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
-                <div className="mb-4">
-                  <h2 className="text-lg font-semibold text-slate-800">Syllabus Levels</h2>
-                  <p className="text-xs text-slate-500">Select a node to drill down to content points.</p>
+                <div className="mb-5 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-lg font-semibold text-slate-800 flex items-center gap-2">
+                      {isAtRoot && (
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-100 text-sky-600">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+                          </svg>
+                        </span>
+                      )}
+                      {levelLabel}
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {isAtRoot
+                        ? "Select a strand to explore topics and track your mastery."
+                        : "Select a topic to view content points."}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="text-xs text-slate-400">
+                      {navigationState.currentNodes.length} {navigationState.currentNodes.length === 1 ? 'item' : 'items'}
+                    </span>
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 place-items-center gap-6 sm:grid-cols-3 md:grid-cols-4">
+
+                {/* Mastery Legend */}
+                {isAtRoot && (
+                  <div className="mb-5 flex flex-wrap gap-3 text-xs">
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded-full bg-slate-200"></span>
+                      Not Started
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded-full bg-red-300"></span>
+                      Beginning (&lt;30%)
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded-full bg-amber-300"></span>
+                      Developing (30-59%)
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded-full bg-sky-400"></span>
+                      Progressing (60-79%)
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="w-3 h-3 rounded-full bg-green-400"></span>
+                      Mastered (80%+)
+                    </span>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 place-items-center gap-6 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
                   {navigationState.currentNodes.map((node) => (
                     <Bubble
                       key={node.id}
-                      size={160}
+                      size={140}
                       ratio={node.mastery}
                       onClick={() => setActivePath((prev) => [...prev, node.id])}
                       label={node.id}
@@ -407,18 +542,59 @@ const SyllabusOverview: React.FC = () => {
               exit={{ opacity: 0, y: -10 }}
             >
               <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:p-6">
-                <div className="mb-4">
-                  <h2 className="text-lg font-semibold text-slate-800">Content Points</h2>
-                  <p className="text-xs text-slate-500">
-                    {navigationState.activeNode ? `Showing all content points for ${navigationState.activeNode.name}.` : ""}
+                <div className="mb-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-lg font-semibold text-slate-800 flex items-center gap-2">
+                      <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-emerald-100 text-emerald-600">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                        </svg>
+                      </span>
+                      Content Points
+                    </h2>
+                    {navigationState.activeNode && (
+                      <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${getMasteryColor(navigationState.activeNode.mastery).bg} ${getMasteryColor(navigationState.activeNode.mastery).text}`}>
+                        {getMasteryStatus(navigationState.activeNode.mastery)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {navigationState.activeNode ? `Learning objectives for "${navigationState.activeNode.name}"` : ""}
                   </p>
+                  {navigationState.activeNode && (
+                    <div className="mt-3">
+                      <MasteryBar ratio={navigationState.activeNode.mastery} />
+                    </div>
+                  )}
                 </div>
                 <div className="space-y-3">
-                  {(navigationState.activeNode?.contentPoints || []).map((point, idx) => (
-                    <div key={`${navigationState.activeNode?.id || "cp"}-${idx}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                      <div className="text-sm text-slate-800">{point.label || "N/A"}</div>
-                    </div>
-                  ))}
+                  {(navigationState.activeNode?.contentPoints || []).map((point, idx) => {
+                    const colors = getMasteryColor(point.mastery);
+                    return (
+                      <div
+                        key={`${navigationState.activeNode?.id || "cp"}-${idx}`}
+                        className={`rounded-xl border p-4 transition-colors ${colors.bg} border-slate-200`}
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex-1">
+                            <div className="text-sm text-slate-800 font-medium">{point.label || "N/A"}</div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className={`text-xs font-semibold ${colors.text}`}>
+                              {Math.round(clamp01(point.mastery) * 100)}%
+                            </span>
+                            <div
+                              className="w-3 h-3 rounded-full"
+                              style={{ backgroundColor: colors.fill }}
+                            />
+                          </div>
+                        </div>
+                        <div className="mt-2">
+                          <MasteryBar ratio={point.mastery} size="sm" />
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </motion.section>

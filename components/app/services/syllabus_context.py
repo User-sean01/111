@@ -728,6 +728,78 @@ def get_syllabus_options(
     return {"ok": True, "curricula": curricula, "year_levels": year_levels, "streams": streams}
 
 
+def _load_user_topic_mastery(db: Session, user_id: int, topic_ids: list[int]) -> dict[int, float]:
+    """Load user mastery for topics from user_topic_mastery table."""
+    if not topic_ids:
+        return {}
+    if not table_exists(db, "user_topic_mastery"):
+        return {}
+
+    placeholders = ",".join([":t" + str(i) for i in range(len(topic_ids))])
+    params = {"uid": user_id}
+    for i, tid in enumerate(topic_ids):
+        params["t" + str(i)] = tid
+
+    rows = db.execute(
+        text(f"""
+            SELECT topic_id, mastery
+            FROM user_topic_mastery
+            WHERE user_id = :uid AND topic_id IN ({placeholders})
+        """),
+        params,
+    ).mappings().all()
+
+    return {int(r["topic_id"]): float(r["mastery"]) for r in rows}
+
+
+def _load_user_subtopic_mastery(db: Session, user_id: int, subtopic_ids: list[int]) -> dict[int, float]:
+    """Load user mastery for subtopics from user_subtopic_mastery table."""
+    if not subtopic_ids:
+        return {}
+    if not table_exists(db, "user_subtopic_mastery"):
+        return {}
+
+    placeholders = ",".join([":s" + str(i) for i in range(len(subtopic_ids))])
+    params = {"uid": user_id}
+    for i, sid in enumerate(subtopic_ids):
+        params["s" + str(i)] = sid
+
+    rows = db.execute(
+        text(f"""
+            SELECT subtopic_id, mastery
+            FROM user_subtopic_mastery
+            WHERE user_id = :uid AND subtopic_id IN ({placeholders})
+        """),
+        params,
+    ).mappings().all()
+
+    return {int(r["subtopic_id"]): float(r["mastery"]) for r in rows}
+
+
+def _load_user_content_point_mastery(db: Session, user_id: int, content_point_ids: list[int]) -> dict[int, float]:
+    """Load user mastery for content points from user_content_point_mastery table."""
+    if not content_point_ids:
+        return {}
+    if not table_exists(db, "user_content_point_mastery"):
+        return {}
+
+    placeholders = ",".join([":c" + str(i) for i in range(len(content_point_ids))])
+    params = {"uid": user_id}
+    for i, cid in enumerate(content_point_ids):
+        params["c" + str(i)] = cid
+
+    rows = db.execute(
+        text(f"""
+            SELECT content_point_id, mastery
+            FROM user_content_point_mastery
+            WHERE user_id = :uid AND content_point_id IN ({placeholders})
+        """),
+        params,
+    ).mappings().all()
+
+    return {int(r["content_point_id"]): float(r["mastery"]) for r in rows}
+
+
 def build_stream_tree(
     db: Session,
     user_id: int,
@@ -796,6 +868,41 @@ def build_stream_tree(
 
     has_content_points = table_exists(db, "content_points")
     has_subsubtopics = table_exists(db, "subsubtopics")
+
+    # First pass: collect all IDs for batch mastery lookup
+    topic_ids = [int(t["id"]) for t in topics_rows]
+    all_subtopic_ids: list[int] = []
+    all_content_point_ids: list[int] = []
+
+    # Collect subtopic IDs
+    if topic_ids:
+        sub_id_rows = db.execute(
+            text("""
+                SELECT id FROM subtopics
+                WHERE topic_id IN :topic_ids
+            """),
+            {"topic_ids": tuple(topic_ids) if len(topic_ids) > 1 else (topic_ids[0],)},
+        ).mappings().all()
+        all_subtopic_ids = [int(r["id"]) for r in sub_id_rows]
+
+    # Collect content point IDs
+    if has_content_points and has_subsubtopics and all_subtopic_ids:
+        cp_id_rows = db.execute(
+            text("""
+                SELECT cp.id
+                FROM content_points cp
+                JOIN subsubtopics sst ON sst.id = cp.subsubtopic_id
+                WHERE sst.subtopic_id IN :subtopic_ids
+            """),
+            {"subtopic_ids": tuple(all_subtopic_ids) if len(all_subtopic_ids) > 1 else (all_subtopic_ids[0],)},
+        ).mappings().all()
+        all_content_point_ids = [int(r["id"]) for r in cp_id_rows]
+
+    # Batch load mastery data
+    topic_mastery_map = _load_user_topic_mastery(db, user_id, topic_ids)
+    subtopic_mastery_map = _load_user_subtopic_mastery(db, user_id, all_subtopic_ids)
+    content_point_mastery_map = _load_user_content_point_mastery(db, user_id, all_content_point_ids)
+
     topics: list[dict] = []
     for topic_row in topics_rows:
         sub_rows = db.execute(
@@ -821,6 +928,7 @@ def build_stream_tree(
                         """
                         SELECT sst.id AS subsubtopic_id,
                                sst.name AS subsubtopic_name,
+                               cp.id AS content_point_id,
                                cp.label
                         FROM subsubtopics sst
                         LEFT JOIN content_points cp ON cp.subsubtopic_id = sst.id
@@ -849,12 +957,14 @@ def build_stream_tree(
                         subsubtopic_map[int(subsubtopic_id)] = node
 
                     label = str(row["label"] or "").strip()
-                    if label:
-                        point = {"label": label, "mastery": 0.0}
+                    content_point_id = row["content_point_id"]
+                    if label and content_point_id:
+                        cp_mastery = content_point_mastery_map.get(int(content_point_id), 0.0)
+                        point = {"label": label, "mastery": cp_mastery, "id": int(content_point_id)}
                         if subsubtopic_name:
                             point["subsubtopic_name"] = subsubtopic_name
                         points.append(point)
-                        node["content_points"].append({"label": label, "mastery": 0.0})
+                        node["content_points"].append({"label": label, "mastery": cp_mastery, "id": int(content_point_id)})
 
                 for node in subsubtopic_map.values():
                     node_points = list(node.get("content_points") or [])
@@ -872,7 +982,7 @@ def build_stream_tree(
                 cp_rows = db.execute(
                     text(
                         """
-                        SELECT label
+                        SELECT id, label
                         FROM content_points
                         WHERE subtopic_id = :subtopic_id
                         ORDER BY sort_order, id
@@ -880,19 +990,26 @@ def build_stream_tree(
                     ),
                     {"subtopic_id": subtopic_row["id"]},
                 ).mappings().all()
-                points = [
-                    {"label": str(row["label"]).strip(), "mastery": 0.0}
-                    for row in cp_rows
-                    if str(row["label"]).strip()
-                ]
+                points = []
+                for row in cp_rows:
+                    label = str(row["label"]).strip()
+                    if label:
+                        cp_id = int(row["id"])
+                        cp_mastery = content_point_mastery_map.get(cp_id, 0.0)
+                        points.append({"label": label, "mastery": cp_mastery, "id": cp_id})
             if not points:
                 points = [{"label": "N/A", "mastery": 0.0}]
 
-            subtopic_mastery = (
-                sum(float(point.get("mastery", 0.0)) for point in points) / len(points)
-                if points
-                else 0.0
-            )
+            # Use stored subtopic mastery if available, otherwise calculate from content points
+            stored_subtopic_mastery = subtopic_mastery_map.get(int(subtopic_row["id"]))
+            if stored_subtopic_mastery is not None:
+                subtopic_mastery = stored_subtopic_mastery
+            else:
+                subtopic_mastery = (
+                    sum(float(point.get("mastery", 0.0)) for point in points) / len(points)
+                    if points
+                    else 0.0
+                )
             subtopic_mastery_values.append(subtopic_mastery)
             subtopics.append(
                 {
@@ -904,11 +1021,16 @@ def build_stream_tree(
                 }
             )
 
-        topic_mastery = (
-            sum(subtopic_mastery_values) / len(subtopic_mastery_values)
-            if subtopic_mastery_values
-            else 0.0
-        )
+        # Use stored topic mastery if available, otherwise calculate from subtopics
+        stored_topic_mastery = topic_mastery_map.get(int(topic_row["id"]))
+        if stored_topic_mastery is not None:
+            topic_mastery = stored_topic_mastery
+        else:
+            topic_mastery = (
+                sum(subtopic_mastery_values) / len(subtopic_mastery_values)
+                if subtopic_mastery_values
+                else 0.0
+            )
         topics.append(
             {
                 "id": int(topic_row["id"]),
